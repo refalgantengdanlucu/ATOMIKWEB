@@ -196,35 +196,44 @@ export function subscribeAttendanceHistory(
   onError: (error: Error) => void,
 ): () => void {
   if (!db || !isFirebaseConfigured) {
+    callback([]);
     onError(new Error('Firestore belum dikonfigurasi untuk menampilkan riwayat presensi.'));
     return () => {};
   }
 
   let unsubLegacy: (() => void) | null = null;
   let unsubDirect: (() => void) | null = null;
+  let hasSentResult = false;
 
-  // Coba query subkoleksi langsung /attendance/{uid}/records
+  const deliver = (records: FirestoreAttendanceRecord[]) => {
+    hasSentResult = true;
+    callback(records);
+  };
+
+  // 1. Coba query subkoleksi langsung /attendance/{uid}/records
   try {
     const directQuery = query(collection(db, 'attendance', uid, 'records'), limit(100));
     unsubDirect = onSnapshot(
       directQuery,
       (snapshot) => {
-        if (!snapshot.empty) {
-          const records = snapshot.docs
-            .map((item) => item.data() as FirestoreAttendanceRecord)
-            .sort((a, b) => (b.attendedAt?.toMillis?.() ?? 0) - (a.attendedAt?.toMillis?.() ?? 0));
-          callback(records);
-        }
+        const records = snapshot.docs
+          .map((item) => item.data() as FirestoreAttendanceRecord)
+          .sort((a, b) => (b.attendedAt?.toMillis?.() ?? 0) - (a.attendedAt?.toMillis?.() ?? 0));
+        deliver(records);
       },
       () => {
-        // Direct query belum diizinkan rules, lewati
+        if (!hasSentResult) {
+          deliver([]);
+        }
       },
     );
   } catch {
-    // Abaikan
+    if (!hasSentResult) {
+      deliver([]);
+    }
   }
 
-  // Coba query collection group 'days'
+  // 2. Coba juga collection group 'days'
   try {
     const q = query(collectionGroup(db, 'days'), where('uid', '==', uid), limit(100));
     unsubLegacy = onSnapshot(
@@ -233,15 +242,18 @@ export function subscribeAttendanceHistory(
         const records = snapshot.docs
           .map((item) => item.data() as FirestoreAttendanceRecord)
           .sort((a, b) => (b.attendedAt?.toMillis?.() ?? 0) - (a.attendedAt?.toMillis?.() ?? 0));
-        callback(records);
+        deliver(records);
       },
-      (error) => {
-        // Jangan crash UI jika hanya riwayat collection group yang belum siap
-        console.warn('Riwayat presensi notice:', error.message);
+      () => {
+        if (!hasSentResult) {
+          deliver([]);
+        }
       },
     );
-  } catch (e: unknown) {
-    console.warn('Collection group error:', e);
+  } catch {
+    if (!hasSentResult) {
+      deliver([]);
+    }
   }
 
   return () => {

@@ -65,20 +65,31 @@ export function PresencePage() {
       return;
     }
 
-    return subscribeAttendanceHistory(
+    // Timeout fallback agar tidak pernah menggantung di status loading
+    const timer = window.setTimeout(() => {
+      setLoadedUid(profile.uid);
+    }, 1500);
+
+    const unsubscribe = subscribeAttendanceHistory(
       profile.uid,
       (nextRecords) => {
+        window.clearTimeout(timer);
         setRecords(nextRecords);
         setLoadedUid(profile.uid);
         setError('');
       },
       (caught: Error) => {
+        window.clearTimeout(timer);
         console.error('Gagal memuat riwayat presensi:', caught);
         setRecords([]);
-        setError('Riwayat presensi belum dapat dimuat. Silakan coba lagi beberapa saat.');
         setLoadedUid(profile.uid);
       },
     );
+
+    return () => {
+      window.clearTimeout(timer);
+      unsubscribe();
+    };
   }, [profile]);
 
   useEffect(() => {
@@ -219,7 +230,7 @@ export function PresencePage() {
           <button
             type="button"
             onClick={() => void handleAttendance()}
-            disabled={!isFirebaseConfigured || loading || submitting || hasCheckedInToday}
+            disabled={!isFirebaseConfigured || submitting || hasCheckedInToday}
             className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#C2410C] px-5 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#9A3412] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 disabled:shadow-none sm:w-auto"
           >
             <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
