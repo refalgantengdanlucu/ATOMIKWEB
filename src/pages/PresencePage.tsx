@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   AlertCircle,
   CalendarDays,
@@ -30,12 +31,23 @@ const jakartaTimeFormatter = new Intl.DateTimeFormat('id-ID', {
   timeZone: 'Asia/Jakarta',
 });
 
+const EPOCH_DATE = new Date(0);
+
 function formatAttendanceTime(record: FirestoreAttendanceRecord): string {
-  return jakartaTimeFormatter.format(record.attendedAt.toDate());
+  if (!record.attendedAt) return '--:--:--';
+  const date = typeof record.attendedAt.toDate === 'function'
+    ? record.attendedAt.toDate()
+    : EPOCH_DATE;
+  return jakartaTimeFormatter.format(date);
 }
 
 function getAttendanceDateKey(record: FirestoreAttendanceRecord): string {
-  return getJakartaDateParts(record.attendedAt.toDate()).dateKey;
+  if (record.dateKey) return record.dateKey;
+  if (!record.attendedAt) return '';
+  const date = typeof record.attendedAt.toDate === 'function'
+    ? record.attendedAt.toDate()
+    : EPOCH_DATE;
+  return getJakartaDateParts(date).dateKey;
 }
 
 export function PresencePage() {
@@ -49,7 +61,7 @@ export function PresencePage() {
   const [currentTime, setCurrentTime] = useState(() => new Date());
 
   useEffect(() => {
-    if (profile?.role !== 'student' || !isFirebaseConfigured) {
+    if (!profile || !isFirebaseConfigured) {
       return;
     }
 
@@ -74,21 +86,21 @@ export function PresencePage() {
     return () => window.clearInterval(timer);
   }, []);
 
-  const loading = profile?.role === 'student' && isFirebaseConfigured && loadedUid !== profile.uid;
+  const loading = Boolean(profile && isFirebaseConfigured && loadedUid !== profile.uid);
   const visibleRecords = loadedUid === profile?.uid ? records : [];
   const todayKey = getJakartaDateParts(currentTime).dateKey;
   const todayRecord = visibleRecords.find((record) => getAttendanceDateKey(record) === todayKey);
   const hasCheckedInToday = Boolean(todayRecord || justCheckedInFor === `${profile?.uid}:${todayKey}`);
 
   const handleAttendance = async () => {
-    if (profile?.role !== 'student' || submitting || hasCheckedInToday) return;
+    if (!profile || submitting || hasCheckedInToday) return;
     setSubmitting(true);
     setError('');
     setNotice('');
     try {
       await submitStudentAttendance(profile);
       setJustCheckedInFor(`${profile.uid}:${getJakartaDateParts().dateKey}`);
-      setNotice('Presensi berhasil dicatat. Data tersimpan pada akun Anda.');
+      setNotice('Presensi berhasil dicatat! Kehadiran Anda telah tersimpan ke sistem.');
     } catch (caught: unknown) {
       const message = caught instanceof Error ? caught.message : 'Presensi gagal disimpan. Silakan coba lagi.';
       if (message === 'Presensi hari ini sudah tercatat.') {
@@ -103,18 +115,24 @@ export function PresencePage() {
     }
   };
 
-  if (profile?.role === 'teacher') {
-    return (
-      <section className="mx-auto max-w-2xl rounded-3xl border border-[#F1E5D8] bg-white p-6 text-center shadow-sm sm:p-9">
-        <ClipboardCheck className="mx-auto h-10 w-10 text-[#C2410C]" aria-hidden="true" />
-        <h1 className="mt-4 text-2xl font-extrabold text-[#172033]">Presensi Murid</h1>
-        <p className="mt-2 text-sm leading-6 text-[#475569]">Presensi harian hanya dapat dilakukan melalui akun murid.</p>
-      </section>
-    );
-  }
-
   return (
     <div className="mx-auto max-w-4xl space-y-7 pb-16">
+      {profile?.role === 'teacher' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 p-4 text-sm text-amber-950">
+          <div>
+            <p className="font-bold">Mode Akun Guru ({profile.name})</p>
+            <p className="mt-0.5 text-xs text-amber-800">
+              Anda masuk sebagai Guru Pembimbing. Anda dapat melakukan presensi kehadiran atau menguji fitur ini langsung di bawah.
+            </p>
+          </div>
+          <Link
+            to="/panel-guru"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#C2410C] px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#9A3412]"
+          >
+            Buka Dashboard Guru &rarr;
+          </Link>
+        </div>
+      )}
       <header>
         <div className="mb-3 inline-flex items-center gap-2 rounded-full bg-[#FFEDD5] px-3 py-1 text-xs font-bold text-[#9A3412]">
           <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
@@ -157,7 +175,9 @@ export function PresencePage() {
               <UserRound className="h-5 w-5" aria-hidden="true" />
             </span>
             <div className="min-w-0">
-              <p className="text-xs font-semibold text-[#64748B]">Nama Murid</p>
+              <p className="text-xs font-semibold text-[#64748B]">
+                {profile?.role === 'teacher' ? 'Nama Pengguna (Guru)' : 'Nama Murid'}
+              </p>
               <p className="truncate font-bold text-[#172033]">{profile?.name}</p>
             </div>
           </div>
@@ -203,7 +223,13 @@ export function PresencePage() {
             className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#C2410C] px-5 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#9A3412] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 disabled:shadow-none sm:w-auto"
           >
             <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
-            {submitting ? 'Menyimpan...' : hasCheckedInToday ? 'Presensi Tercatat' : 'Lakukan Presensi'}
+            {submitting
+              ? 'Menyimpan...'
+              : hasCheckedInToday
+                ? 'Presensi Tercatat'
+                : profile?.role === 'teacher'
+                  ? 'Lakukan Presensi (Uji Coba Guru)'
+                  : 'Lakukan Presensi'}
           </button>
         </div>
       </section>
@@ -226,18 +252,28 @@ export function PresencePage() {
           </div>
         ) : visibleRecords.length ? (
           <ul className="space-y-3">
-            {visibleRecords.map((record) => (
-              <li key={`${record.attendedAt.toMillis()}-${record.uid}`} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#F1E5D8] bg-[#FFF8F0]/60 p-4">
-                <div>
-                  <p className="font-bold capitalize text-[#172033]">{jakartaDateFormatter.format(record.attendedAt.toDate())}</p>
-                  <p className="mt-1 text-xs text-[#64748B]">{record.name} · {record.className}</p>
-                </div>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1.5 text-xs font-bold text-emerald-800">
-                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  Hadir · {formatAttendanceTime(record)} WIB
-                </span>
-              </li>
-            ))}
+            {visibleRecords.map((record, idx) => {
+              const attendedDate = record.attendedAt && typeof record.attendedAt.toDate === 'function'
+                ? record.attendedAt.toDate()
+                : currentTime;
+              const timeMillis = record.attendedAt && typeof record.attendedAt.toMillis === 'function'
+                ? record.attendedAt.toMillis()
+                : idx;
+              return (
+                <li key={`${timeMillis}-${record.uid || idx}`} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#F1E5D8] bg-[#FFF8F0]/60 p-4">
+                  <div>
+                    <p className="font-bold capitalize text-[#172033]">{jakartaDateFormatter.format(attendedDate)}</p>
+                    <p className="mt-1 text-xs text-[#64748B]">
+                      {record.name} · {record.className || (record.role === 'teacher' ? 'Guru Pembimbing' : 'Siswa')}
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1.5 text-xs font-bold text-emerald-800">
+                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Hadir · {formatAttendanceTime(record)} WIB
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <p className="rounded-2xl border border-dashed border-[#E8D8C8] bg-[#FFF8F0]/60 px-4 py-8 text-center text-sm text-[#64748B]">

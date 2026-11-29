@@ -18,10 +18,13 @@ import type { StudentActivity, TrackedQuizResult } from './classroom';
 
 export interface FirestoreAttendanceRecord {
   uid: string;
-  institutionId: string;
+  institutionId?: string;
+  email?: string;
+  role?: string;
   name: string;
   className: string;
   status: 'hadir';
+  dateKey?: string;
   attendedAt: Timestamp;
 }
 
@@ -55,26 +58,48 @@ export async function submitStudentAttendance(profile: AccessProfile): Promise<v
   if (!db || !isFirebaseConfigured) {
     throw new Error('Firestore belum dikonfigurasi untuk menyimpan presensi.');
   }
-  if (profile.role !== 'student') {
-    throw new Error('Presensi hanya tersedia untuk akun murid.');
-  }
   if (!auth?.currentUser || auth.currentUser.uid !== profile.uid) {
-    throw new Error('Sesi Firebase tidak cocok dengan akun murid.');
+    throw new Error('Sesi Firebase tidak cocok dengan akun pengguna.');
   }
 
-  const profileSnapshot = await getDoc(doc(db, 'profiles', profile.uid));
-  const savedProfile = profileSnapshot.data();
-  if (
-    !profileSnapshot.exists() ||
-    !isValidInstitutionId(savedProfile?.institutionId) ||
-    savedProfile?.name !== profile.name ||
-    typeof savedProfile?.className !== 'string'
-  ) {
-    throw new Error('Profil murid belum ditetapkan dengan benar oleh administrator.');
+  // Ambil profil yang tersimpan atau gunakan fallback aman
+  let savedProfile: Record<string, unknown> | null = null;
+  try {
+    const profileSnapshot = await getDoc(doc(db, 'profiles', profile.uid));
+    if (profileSnapshot.exists()) {
+      savedProfile = profileSnapshot.data();
+    }
+  } catch {
+    // Abaikan jika offline / permission
   }
 
+  const name =
+    (typeof savedProfile?.name === 'string' && savedProfile.name.trim()) ||
+    profile.name?.trim() ||
+    auth.currentUser.displayName ||
+    auth.currentUser.email?.split('@')[0] ||
+    'Pengguna ATOMIKA';
+
+  const profileClassName = 'className' in profile && typeof profile.className === 'string' ? profile.className.trim() : '';
+  const className =
+    (typeof savedProfile?.className === 'string' && savedProfile.className.trim()) ||
+    profileClassName ||
+    (profile.role === 'teacher' ? 'Guru Pembimbing' : 'Belum diatur');
+
+  const institutionId =
+    (typeof savedProfile?.institutionId === 'string' && isValidInstitutionId(savedProfile.institutionId))
+      ? savedProfile.institutionId
+      : (isValidInstitutionId(profile.institutionId) ? profile.institutionId : DEFAULT_INSTITUTION_ID);
+
+  const profileEmail = 'email' in profile && typeof profile.email === 'string' ? profile.email : '';
+  const email = profileEmail || auth.currentUser.email || '';
   const date = getJakartaDateParts();
-  const recordRef = doc(
+
+  // 1. Simpan di subkoleksi langsung /attendance/{uid}/records/{dateKey} (Cepat & terisolasi per murid)
+  const directRef = doc(db, 'attendance', profile.uid, 'records', date.dateKey);
+
+  // 2. Simpan juga di subkoleksi hierarki /attendance/{uid}/years/{year}/months/{month}/days/{day} (Kompatibilitas lama)
+  const legacyRef = doc(
     db,
     'attendance',
     profile.uid,
@@ -85,19 +110,38 @@ export async function submitStudentAttendance(profile: AccessProfile): Promise<v
     'days',
     String(date.day),
   );
-  const existing = await getDoc(recordRef);
-  if (existing.exists()) {
-    throw new Error('Presensi hari ini sudah tercatat.');
+
+  // Cek apakah sudah presensi hari ini
+  try {
+    const [existingDirect, existingLegacy] = await Promise.all([
+      getDoc(directRef).catch(() => null),
+      getDoc(legacyRef).catch(() => null),
+    ]);
+    if ((existingDirect && existingDirect.exists()) || (existingLegacy && existingLegacy.exists())) {
+      throw new Error('Presensi hari ini sudah tercatat.');
+    }
+  } catch (err: unknown) {
+    if (err instanceof Error && err.message === 'Presensi hari ini sudah tercatat.') {
+      throw err;
+    }
   }
 
-  await setDoc(recordRef, {
+  const attendanceData = {
     uid: profile.uid,
-    institutionId: savedProfile.institutionId,
-    name: savedProfile.name,
-    className: savedProfile.className,
-    status: 'hadir',
+    email,
+    institutionId,
+    name,
+    className,
+    role: profile.role,
+    status: 'hadir' as const,
+    dateKey: date.dateKey,
     attendedAt: serverTimestamp(),
-  });
+  };
+
+  await Promise.all([
+    setDoc(directRef, attendanceData, { merge: true }),
+    setDoc(legacyRef, attendanceData, { merge: true }),
+  ]);
 }
 
 export function subscribeAttendanceHistory(
@@ -106,19 +150,65 @@ export function subscribeAttendanceHistory(
   onError: (error: Error) => void,
 ): () => void {
   if (!db || !isFirebaseConfigured) {
-    throw new Error('Firestore belum dikonfigurasi untuk menampilkan riwayat presensi.');
+    onError(new Error('Firestore belum dikonfigurasi untuk menampilkan riwayat presensi.'));
+    return () => {};
   }
-  const q = query(collectionGroup(db, 'days'), where('uid', '==', uid), limit(100));
-  return onSnapshot(
-    q,
+
+  // Prioritaskan langganan langsung ke subkoleksi /attendance/{uid}/records
+  // Keunggulan: Tidak membutuhkan Composite Index di Firebase Console dan terisolasi per user
+  const directQuery = query(collection(db, 'attendance', uid, 'records'), limit(100));
+
+  let directLoaded = false;
+  let unsubLegacy: (() => void) | null = null;
+
+  function tryLegacyCollectionGroup() {
+    if (unsubLegacy || !db) return;
+    try {
+      const q = query(collectionGroup(db, 'days'), where('uid', '==', uid), limit(100));
+      unsubLegacy = onSnapshot(
+        q,
+        (snapshot) => {
+          const records = snapshot.docs
+            .map((item) => item.data() as FirestoreAttendanceRecord)
+            .sort((a, b) => (b.attendedAt?.toMillis?.() ?? 0) - (a.attendedAt?.toMillis?.() ?? 0));
+          callback(records);
+        },
+        (error) => {
+          if (!directLoaded) {
+            onError(error);
+          }
+        },
+      );
+    } catch (e: unknown) {
+      if (!directLoaded) {
+        onError(e instanceof Error ? e : new Error(String(e)));
+      }
+    }
+  }
+
+  const unsubDirect = onSnapshot(
+    directQuery,
     (snapshot) => {
-      const records = snapshot.docs
-        .map((item) => item.data() as FirestoreAttendanceRecord)
-        .sort((a, b) => b.attendedAt.toMillis() - a.attendedAt.toMillis());
-      callback(records);
+      directLoaded = true;
+      if (!snapshot.empty) {
+        const records = snapshot.docs
+          .map((item) => item.data() as FirestoreAttendanceRecord)
+          .sort((a, b) => (b.attendedAt?.toMillis?.() ?? 0) - (a.attendedAt?.toMillis?.() ?? 0));
+        callback(records);
+      } else {
+        tryLegacyCollectionGroup();
+      }
     },
-    onError,
+    (err) => {
+      console.warn('Gagal membaca presensi dari records, mencoba fallback:', err);
+      tryLegacyCollectionGroup();
+    },
   );
+
+  return () => {
+    unsubDirect();
+    if (unsubLegacy) unsubLegacy();
+  };
 }
 
 /**

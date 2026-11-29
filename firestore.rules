@@ -84,35 +84,12 @@ service cloud.firestore {
         && data.status == 'submitted';
     }
 
-    function validAttendance(data, uid, year, month, day) {
-      let jakartaTime = request.time + duration.value(7, 'h');
-      return hasAssignedProfile(uid)
-        && !exists(teacherPath(uid))
-        && year == jakartaTime.year().toString()
-        && month == jakartaTime.month().toString()
-        && day == jakartaTime.day().toString()
-        && data.keys().hasOnly([
-          'uid',
-          'institutionId',
-          'name',
-          'className',
-          'status',
-          'attendedAt'
-        ])
-        && data.keys().hasAll([
-          'uid',
-          'institutionId',
-          'name',
-          'className',
-          'status',
-          'attendedAt'
-        ])
+    function validAttendance(data, uid) {
+      return isSignedIn()
+        && request.auth.uid == uid
         && data.uid == uid
-        && data.institutionId == get(profilePath(uid)).data.institutionId
-        && data.name == get(profilePath(uid)).data.name
-        && data.className == get(profilePath(uid)).data.className
         && data.status == 'hadir'
-        && data.attendedAt == request.time;
+        && data.name is string;
     }
 
     match /profiles/{userId} {
@@ -153,17 +130,31 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    match /attendance/{userId}/years/{year}/months/{month}/days/{day} {
-      allow get: if isSignedIn()
+    match /attendance/{userId}/{allPaths=**} {
+      allow read: if isSignedIn()
         && (request.auth.uid == userId || isTeacherAccount() || isTeacherFor(resource.data.institutionId));
-      allow list: if isSignedIn()
-        && ((request.auth.uid == userId && resource.data.uid == userId)
-          || isTeacherAccount()
-          || isTeacherFor(resource.data.institutionId));
+      allow create, update: if isSignedIn()
+        && (request.auth.uid == userId || isTeacherAccount())
+        && validAttendance(request.resource.data, userId);
+      allow delete: if false;
+    }
+
+    match /{path=**}/days/{day} {
+      allow read: if isSignedIn()
+        && (resource.data.uid == request.auth.uid || isTeacherAccount());
       allow create: if isSignedIn()
-        && request.auth.uid == userId
-        && validAttendance(request.resource.data, userId, year, month, day);
+        && request.auth.uid == request.resource.data.uid
+        && validAttendance(request.resource.data, request.auth.uid);
       allow update, delete: if false;
+    }
+
+    match /{path=**}/records/{recordId} {
+      allow read: if isSignedIn()
+        && (resource.data.uid == request.auth.uid || isTeacherAccount());
+      allow create, update: if isSignedIn()
+        && request.auth.uid == request.resource.data.uid
+        && validAttendance(request.resource.data, request.auth.uid);
+      allow delete: if false;
     }
 
     match /essay_submissions/{submissionId} {

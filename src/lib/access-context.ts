@@ -1,8 +1,8 @@
 import { createContext, useContext } from 'react';
 
 export type AccessProfile =
-  | { role: 'student'; uid: string; name: string; className: string; institutionId?: string }
-  | { role: 'teacher'; uid: string; name: string; institutionId: string };
+  | { role: 'student'; uid: string; name: string; email?: string; className: string; institutionId?: string }
+  | { role: 'teacher'; uid: string; name: string; email?: string; className?: string; institutionId: string };
 
 export type AuthStatus = 'loading' | 'ready';
 
