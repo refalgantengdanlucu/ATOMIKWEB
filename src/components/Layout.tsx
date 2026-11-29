@@ -1,5 +1,5 @@
 import React from 'react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Navbar } from './Navbar';
 import { Footer } from './Footer';
 import {
@@ -14,7 +14,9 @@ interface LayoutProps {
 
 export function Layout({ children }: LayoutProps) {
   const [storageAvailable, setStorageAvailable] = useState(isPersistentStorageAvailable);
-  const [navExpanded, setNavExpanded] = useState(false);
+  const [navOpen, setNavOpen] = useState(false);
+  const closeNav = useCallback(() => setNavOpen(false), []);
+  const toggleNav = useCallback(() => setNavOpen((open) => !open), []);
 
   useEffect(() => {
     const handleStorageStatus = (event: Event) => {
@@ -27,11 +29,9 @@ export function Layout({ children }: LayoutProps) {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FFF8F0] text-[#172033]">
-      <Navbar expanded={navExpanded} onToggle={() => setNavExpanded((expanded) => !expanded)} />
+      <Navbar open={navOpen} onClose={closeNav} onToggle={toggleNav} />
 
-      <div className={`flex min-w-0 flex-1 flex-col pb-3 transition-[padding] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] md:pb-20 lg:pb-0 ${
-        navExpanded ? 'lg:pl-[264px]' : 'lg:pl-[88px]'
-      }`}>
+      <div className="flex min-w-0 flex-1 flex-col pb-3">
         {!storageAvailable && (
           <div
             className="mx-auto mt-3 w-full max-w-6xl px-4 sm:px-6"
@@ -44,7 +44,7 @@ export function Layout({ children }: LayoutProps) {
           </div>
         )}
 
-        <main className="max-w-6xl w-full flex-1 mx-auto px-4 sm:px-6 py-8">
+        <main className="max-w-6xl w-full flex-1 mx-auto px-4 sm:px-6 pb-8 pt-20">
           {children}
         </main>
 
