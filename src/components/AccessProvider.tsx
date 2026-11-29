@@ -8,6 +8,7 @@ import {
   type AccessProfile,
   type AccessContextValue,
 } from '../lib/access-context';
+import { isTeacherEmail } from '../lib/teacher-auth';
 import { auth, db } from '../lib/firebase';
 
 function readSessionProfile(): AccessProfile | null {
@@ -36,23 +37,47 @@ async function profileFromUser(user: User | null): Promise<AccessProfile | null>
   const profile = profileSnapshot?.data();
   const teacher = teacherSnapshot?.data();
   const userData = userSnapshot?.data();
+  const isTeacherByEmail = isTeacherEmail(user.email);
   const nameValue = profile?.name ?? userData?.name ?? user.displayName;
   const name = typeof nameValue === 'string' && nameValue.trim()
     ? nameValue.trim()
-    : user.email ?? 'Pengguna ATOMIKA';
+    : isTeacherByEmail
+      ? 'Ibu Guru Wilda'
+      : user.email ?? 'Pengguna ATOMIKA';
 
+  // Email wildatuzzahrah@gmail.com adalah SATU-SATUNYA akun yang berhak mendapatkan role guru
   const isTeacher =
-    (teacherSnapshot?.exists() && isValidInstitutionId(teacher?.institutionId)) ||
-    token?.claims?.role === 'teacher' ||
-    profile?.role === 'teacher' ||
-    userData?.role === 'teacher' ||
-    Boolean(teacherSnapshot?.exists()) ||
-    user.email?.toLowerCase() === 'guru.atomika@atomika.id';
+    isTeacherByEmail &&
+    (
+      (teacherSnapshot?.exists() && isValidInstitutionId(teacher?.institutionId)) ||
+      token?.claims?.role === 'teacher' ||
+      profile?.role === 'teacher' ||
+      userData?.role === 'teacher' ||
+      Boolean(user.emailVerified) ||
+      user.providerData.some((p) => p.providerId === 'google.com')
+    );
 
   if (isTeacher) {
     const institutionId = isValidInstitutionId(teacher?.institutionId)
       ? teacher.institutionId
       : DEFAULT_INSTITUTION_ID;
+
+    // Pastikan dokumen teachers/{uid} tersinkronisasi jika belum ada
+    if (db && !teacherSnapshot?.exists()) {
+      void setDoc(
+        doc(db, 'teachers', user.uid),
+        {
+          name,
+          email: user.email,
+          role: 'teacher',
+          institutionId,
+          active: true,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true },
+      ).catch(() => {});
+    }
+
     return { role: 'teacher', uid: user.uid, name, institutionId };
   }
 
@@ -116,14 +141,10 @@ export function AccessProvider({ children }: { children: ReactNode }) {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       const currentRevision = ++profileRevision.current;
       if (!user) {
-        // Jika tidak ada user Firebase, cek apakah ada sesi guru lokal dari sandi khusus
-        const local = readSessionProfile();
-        if (local?.role === 'teacher') {
-          setProfile(local);
-          setStatus('ready');
-          return;
-        }
         setProfile(null);
+        try {
+          window.sessionStorage.removeItem('atomika-access-v1');
+        } catch {}
         setStatus('ready');
         return;
       }
@@ -141,12 +162,21 @@ export function AccessProvider({ children }: { children: ReactNode }) {
       }).catch((error: unknown) => {
         if (!active || currentRevision !== profileRevision.current) return;
         console.error('Gagal memulihkan profil autentikasi:', error);
-        setProfile({
-          role: 'student',
-          uid: user.uid,
-          name: user.displayName?.trim() || user.email || 'Pengguna ATOMIKA',
-          className: 'Belum diatur',
-        });
+        if (isTeacherEmail(user.email)) {
+          setProfile({
+            role: 'teacher',
+            uid: user.uid,
+            name: user.displayName?.trim() || 'Ibu Guru Wilda',
+            institutionId: DEFAULT_INSTITUTION_ID,
+          });
+        } else {
+          setProfile({
+            role: 'student',
+            uid: user.uid,
+            name: user.displayName?.trim() || user.email || 'Pengguna ATOMIKA',
+            className: 'Belum diatur',
+          });
+        }
         setStatus('ready');
       });
     });

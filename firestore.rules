@@ -25,11 +25,28 @@ service cloud.firestore {
         && isValidInstitutionId(get(profilePath(uid)).data.institutionId);
     }
 
+    function isTeacherAccount() {
+      return isSignedIn()
+        && (
+          request.auth.token.role == 'teacher'
+          || (
+            request.auth.token.email != null
+            && request.auth.token.email.lower() == 'wildatuzzahrah@gmail.com'
+            && (request.auth.token.email_verified == true || request.auth.token.firebase.sign_in_provider == 'google.com')
+          )
+        );
+    }
+
     function isTeacherFor(institutionId) {
       return isSignedIn()
         && isValidInstitutionId(institutionId)
-        && exists(teacherPath(request.auth.uid))
-        && get(teacherPath(request.auth.uid)).data.institutionId == institutionId;
+        && (
+          isTeacherAccount()
+          || (
+            exists(teacherPath(request.auth.uid))
+            && get(teacherPath(request.auth.uid)).data.institutionId == institutionId
+          )
+        );
     }
 
     function matchesStudentProfile(data, uid) {
@@ -179,23 +196,25 @@ service cloud.firestore {
     }
 
     match /profiles/{userId} {
-      allow get: if isSignedIn() && request.auth.uid == userId;
-      allow list: if false;
+      allow get: if isSignedIn() && (request.auth.uid == userId || isTeacherAccount());
+      allow list: if isTeacherAccount();
       allow create: if isSignedIn()
         && request.auth.uid == userId
-        && request.resource.data.keys().hasOnly(['name', 'className', 'institutionId'])
+        && request.resource.data.keys().hasOnly(['name', 'className', 'institutionId', 'role'])
         && request.resource.data.keys().hasAll(['name', 'className'])
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0
         && request.resource.data.name.size() <= 80
         && request.resource.data.className is string
         && request.resource.data.className.size() <= 40
+        && (!('role' in request.resource.data) || request.resource.data.role == 'student' || isTeacherAccount())
         && (!('institutionId' in request.resource.data) || isValidInstitutionId(request.resource.data.institutionId));
       allow update: if isSignedIn()
         && request.auth.uid == userId
-        && request.resource.data.keys().hasOnly(['name', 'className', 'institutionId'])
+        && request.resource.data.keys().hasOnly(['name', 'className', 'institutionId', 'role'])
         && request.resource.data.keys().hasAll(['name', 'className'])
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'className'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'className', 'role'])
+        && (!('role' in request.resource.data) || request.resource.data.role == resource.data.role || isTeacherAccount())
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0
         && request.resource.data.name.size() <= 80
@@ -208,8 +227,13 @@ service cloud.firestore {
     }
 
     match /teachers/{teacherUid} {
-      allow get: if isSignedIn() && request.auth.uid == teacherUid;
-      allow list, create, update, delete: if false;
+      allow get: if isSignedIn() && (request.auth.uid == teacherUid || isTeacherAccount());
+      allow list: if isTeacherAccount();
+      allow create, update: if isSignedIn()
+        && request.auth.uid == teacherUid
+        && isTeacherAccount()
+        && isValidInstitutionId(request.resource.data.institutionId);
+      allow delete: if false;
     }
 
     match /student_activities/{userId} {

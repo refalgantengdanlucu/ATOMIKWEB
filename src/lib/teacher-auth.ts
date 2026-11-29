@@ -18,8 +18,16 @@ export interface TeacherAuthConfig {
 const DEFAULT_SALT = 'atomika_salt_v1';
 const DEFAULT_HASH = 'd97bdc9cfba7b55528ece8d7ec203c664fc325b63e7197d28b7285158ca73186';
 
-const TEACHER_EMAIL = 'guru.atomika@atomika.id';
+export const TEACHER_EMAIL = 'wildatuzzahrah@gmail.com';
 const TEACHER_AUTH_INTERNAL = 'AtomikaGuruPass2026!';
+
+/**
+ * Memeriksa apakah email yang diberikan adalah email resmi tunggal guru ATOMIKA.
+ */
+export function isTeacherEmail(email: string | null | undefined): boolean {
+  if (!email) return false;
+  return email.trim().toLowerCase() === TEACHER_EMAIL.toLowerCase();
+}
 
 /**
  * Menghasilkan hash SHA-256 menggunakan Web Crypto API standar.

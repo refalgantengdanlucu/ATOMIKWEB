@@ -1,7 +1,28 @@
 import { describe, it, expect } from 'vitest';
-import { hashPasswordWithSalt, verifyTeacherPassword } from './teacher-auth';
+import {
+  hashPasswordWithSalt,
+  verifyTeacherPassword,
+  TEACHER_EMAIL,
+  isTeacherEmail,
+} from './teacher-auth';
 
 describe('Sistem Otorisasi dan Sandi Guru ATOMIKA', () => {
+  it('menetapkan wildatuzzahrah@gmail.com sebagai satu-satunya email resmi akun guru', () => {
+    expect(TEACHER_EMAIL).toBe('wildatuzzahrah@gmail.com');
+    expect(isTeacherEmail('wildatuzzahrah@gmail.com')).toBe(true);
+    expect(isTeacherEmail('Wildatuzzahrah@Gmail.COM')).toBe(true);
+    expect(isTeacherEmail('  wildatuzzahrah@gmail.com  ')).toBe(true);
+  });
+
+  it('menolak email selain wildatuzzahrah@gmail.com dari role guru', () => {
+    expect(isTeacherEmail('murid@example.com')).toBe(false);
+    expect(isTeacherEmail('guru.kimia@gmail.com')).toBe(false);
+    expect(isTeacherEmail('wildatuzzahrah@yahoo.com')).toBe(false);
+    expect(isTeacherEmail('')).toBe(false);
+    expect(isTeacherEmail(null)).toBe(false);
+    expect(isTeacherEmail(undefined)).toBe(false);
+  });
+
   it('menghasilkan hash SHA-256 yang valid dan konsisten', async () => {
     const salt = 'atomika_salt_v1';
     const hash = await hashPasswordWithSalt('raseli', salt);
