@@ -13,15 +13,38 @@ import { auth } from '../lib/firebase';
 import { SkeletonBlock } from './Skeleton';
 
 export function AccessGate({ children }: { children: ReactNode }) {
-  const { profile } = useAccess();
+  const { profile, status } = useAccess();
+
+  // Show loading UI while authentication state is being resolved
+  if (status === 'loading') {
+    return (
+      <section className="mx-auto max-w-md rounded-3xl border border-[#F1E5D8] bg-white p-6 shadow-sm sm:p-9" role="status" aria-live="polite" aria-busy="true">
+        <span className="sr-only">Memulihkan sesi...</span>
+        <div className="mb-5 flex items-center gap-3">
+          <SkeletonBlock className="h-12 w-12 shrink-0 rounded-xl" />
+          <div className="flex-1 space-y-2">
+            <SkeletonBlock className="h-5 w-36 rounded" />
+            <SkeletonBlock className="h-3 w-48 max-w-full rounded" />
+          </div>
+        </div>
+        <SkeletonBlock className="mb-3 h-6 w-3/4 rounded" />
+        <SkeletonBlock className="mb-2 h-4 w-full rounded" />
+        <SkeletonBlock className="h-11 w-32 rounded-xl" />
+      </section>
+    );
+  }
+
+  // Only render the student activity reporter for student profiles
+  const showReporter = profile && profile.role === 'student';
 
   return (
     <>
-      {profile && <StudentActivityReporter profile={profile} />}
+      {showReporter && <StudentActivityReporter profile={profile as AccessProfile} />}
       {children}
     </>
   );
 }
+
 
 export function LoginRequiredGate({ children }: { children: ReactNode }) {
   const { profile, status } = useAccess();
@@ -138,7 +161,12 @@ export function StudentActivityReporter({ profile }: { profile: AccessProfile })
       lastSeen: new Date().toISOString(),
     };
     const activityStorageKey = getUserClassroomStorageKey(CLASSROOM_STORAGE_KEYS.activity, profile.uid);
-    const activities = readClassroomData<StudentActivity[]>(activityStorageKey, []);
+    const rawActivities = readClassroomData<StudentActivity[]>(activityStorageKey, []);
+    const activities: StudentActivity[] = Array.isArray(rawActivities)
+      ? rawActivities
+      : rawActivities && typeof rawActivities === 'object'
+      ? [rawActivities as StudentActivity]
+      : [];
     const nextActivities = [
       ...activities.filter((item) => getStudentActivityKey(item) !== getStudentActivityKey(record)),
       record,
