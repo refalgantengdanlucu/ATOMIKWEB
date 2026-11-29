@@ -17,6 +17,7 @@ import type { TopicId } from '../types';
 export interface EssaySubmission {
   id: string;
   uid: string;
+  email?: string | null;
   institutionId: string;
   studentName: string;
   className: string;
@@ -55,6 +56,7 @@ export async function saveEssayAnswer({
   uid,
   studentName,
   className,
+  email,
   questionId,
   questionNumber,
   subtopicId,
@@ -66,6 +68,7 @@ export async function saveEssayAnswer({
   uid: string;
   studentName: string;
   className: string;
+  email?: string | null;
   questionId: string;
   questionNumber: number;
   subtopicId: TopicId;
@@ -81,6 +84,7 @@ export async function saveEssayAnswer({
   const submission: EssaySubmission = {
     id: submissionId,
     uid,
+    email: email ?? null,
     institutionId: instId,
     studentName: studentName.trim() || 'Siswa ATOMIKA',
     className: className.trim() || 'Belum diatur',
@@ -181,7 +185,6 @@ export function subscribeAllEssaySubmissions(
   try {
     const q = query(
       collection(db, 'essay_submissions'),
-      where('institutionId', '==', instId),
     );
 
     return onSnapshot(
@@ -190,24 +193,27 @@ export function subscribeAllEssaySubmissions(
         const items: EssaySubmission[] = [];
         snapshot.forEach((docSnap) => {
           const data = docSnap.data();
-          items.push({
-            id: docSnap.id,
-            uid: data.uid,
-            institutionId: data.institutionId || instId,
-            studentName: data.studentName || 'Siswa ATOMIKA',
-            className: data.className || '',
-            questionId: data.questionId,
-            questionNumber: data.questionNumber,
-            subtopicId: data.subtopicId,
-            subtopicTitle: data.subtopicTitle,
-            prompt: data.prompt,
-            answer: data.answer || '',
-            savedAt: data.savedAt || new Date().toISOString(),
-            updatedAt: data.updatedAt || new Date().toISOString(),
-            teacherScore: typeof data.teacherScore === 'number' ? data.teacherScore : null,
-            teacherFeedback: typeof data.teacherFeedback === 'string' ? data.teacherFeedback : null,
-            serverReceivedAt: normalizeServerTime(data.serverReceivedAt),
-          });
+          if (!institutionId || !data.institutionId || data.institutionId === instId || data.institutionId === DEFAULT_INSTITUTION_ID) {
+            items.push({
+              id: docSnap.id,
+              uid: data.uid,
+              email: data.email || null,
+              institutionId: data.institutionId || instId,
+              studentName: data.studentName || 'Siswa ATOMIKA',
+              className: data.className || '',
+              questionId: data.questionId,
+              questionNumber: data.questionNumber,
+              subtopicId: data.subtopicId,
+              subtopicTitle: data.subtopicTitle,
+              prompt: data.prompt,
+              answer: data.answer || '',
+              savedAt: data.savedAt || new Date().toISOString(),
+              updatedAt: data.updatedAt || new Date().toISOString(),
+              teacherScore: typeof data.teacherScore === 'number' ? data.teacherScore : null,
+              teacherFeedback: typeof data.teacherFeedback === 'string' ? data.teacherFeedback : null,
+              serverReceivedAt: normalizeServerTime(data.serverReceivedAt),
+            });
+          }
         });
 
         // Urutkan berdasarkan waktu pembaruan terbaru

@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useAccess } from '../lib/access-context';
+import { auth } from '../lib/firebase';
 import { ESSAY_QUESTIONS, ESSAY_SUBTOPICS, type EssayQuestion } from '../data/essayQuestions';
 import {
   loadStudentEssayAnswers,
@@ -20,7 +21,6 @@ import {
 
 export function EssayExercisePage() {
   const { profile } = useAccess();
-  const [activeTab, setActiveTab] = useState<'t1' | 't2' | 't3'>('t1');
   const [selectedQuestionIndex, setSelectedQuestionIndex] = useState(0); // 0 to 5
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [savedSubmissions, setSavedSubmissions] = useState<Record<string, EssaySubmission>>({});
@@ -29,6 +29,7 @@ export function EssayExercisePage() {
 
   const uid = profile?.uid || 'anonymous';
   const currentQuestion = ESSAY_QUESTIONS[selectedQuestionIndex];
+  const activeTab = currentQuestion ? currentQuestion.subtopicId : 't1';
   const currentSubmission = currentQuestion
     ? savedSubmissions[currentQuestion.id]
     : undefined;
@@ -50,15 +51,7 @@ export function EssayExercisePage() {
     };
   }, [uid]);
 
-  // Sinkronkan tab saat index soal berpindah
-  useEffect(() => {
-    if (currentQuestion) {
-      setActiveTab(currentQuestion.subtopicId);
-    }
-  }, [selectedQuestionIndex, currentQuestion]);
-
   const handleTabChange = (subtopicId: 't1' | 't2' | 't3') => {
-    setActiveTab(subtopicId);
     // Buka soal pertama pada subtopik tersebut
     const firstQIndex = ESSAY_QUESTIONS.findIndex((q) => q.subtopicId === subtopicId);
     if (firstQIndex !== -1) {
@@ -89,6 +82,7 @@ export function EssayExercisePage() {
         uid,
         studentName: profile?.name || 'Siswa ATOMIKA',
         className: profile?.role === 'student' ? profile.className : 'Umum',
+        email: auth?.currentUser?.email,
         questionId: question.id,
         questionNumber: question.number,
         subtopicId: question.subtopicId,

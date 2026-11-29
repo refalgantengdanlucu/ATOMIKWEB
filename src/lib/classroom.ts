@@ -288,12 +288,15 @@ export interface StudentProgress {
 
 export interface StudentActivity {
   uid?: string;
+  email?: string;
   institutionId?: string;
   name: string;
   className: string;
   activity: string;
   path: string;
   progressSummary: string;
+  visitedSectionIds?: string[];
+  progressPercent?: number;
   lastSeen: string;
 }
 

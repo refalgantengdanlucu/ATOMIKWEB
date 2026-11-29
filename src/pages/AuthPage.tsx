@@ -238,6 +238,18 @@ export function AuthPage() {
           } catch (syncErr) {
             console.warn('Gagal sinkronisasi profil guru:', syncErr);
           }
+        } else if (db && user) {
+          try {
+            await setDoc(
+              doc(db, 'profiles', user.uid),
+              {
+                uid: user.uid,
+                email: user.email,
+                lastSeen: new Date().toISOString(),
+              },
+              { merge: true },
+            );
+          } catch {}
         }
 
         const dest = returnTo && returnTo !== '/'
@@ -257,10 +269,14 @@ export function AuthPage() {
           if (!db) throw new Error('Database Firebase belum dikonfigurasi.');
           // Pendaftaran akun umum selalu menghasilkan role murid
           await setDoc(doc(db, 'profiles', user.uid), {
+            uid: user.uid,
             name: fullName,
-            className: className.trim().replace(/\s+/g, ' '),
+            email: user.email,
+            className: className.trim().replace(/\s+/g, ' ') || 'Belum diatur',
             role: 'student',
             institutionId: DEFAULT_INSTITUTION_ID,
+            lastSeen: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
           });
           await sendEmailVerification(user, {
             url: `${window.location.origin}/login`,
@@ -354,11 +370,20 @@ export function AuthPage() {
             const profileDoc = await getDoc(doc(db, 'profiles', cred.user.uid));
             if (!profileDoc.exists()) {
               await setDoc(doc(db, 'profiles', cred.user.uid), {
+                uid: cred.user.uid,
                 name: cred.user.displayName || 'Siswa ATOMIKA',
+                email: cred.user.email,
                 className: 'Belum diatur',
                 role: 'student',
                 institutionId: DEFAULT_INSTITUTION_ID,
+                lastSeen: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
               });
+            } else {
+              await setDoc(doc(db, 'profiles', cred.user.uid), {
+                email: cred.user.email,
+                lastSeen: new Date().toISOString(),
+              }, { merge: true });
             }
           }
         } catch {

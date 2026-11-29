@@ -86,13 +86,17 @@ async function profileFromUser(user: User | null): Promise<AccessProfile | null>
     ? profile.institutionId
     : DEFAULT_INSTITUTION_ID;
 
-  if (db && !isValidInstitutionId(profile?.institutionId)) {
+  if (db) {
     void setDoc(
       doc(db, 'profiles', user.uid),
       {
+        uid: user.uid,
         name,
+        email: user.email || '',
         className: typeof classNameValue === 'string' && classNameValue.trim() ? classNameValue.trim() : 'Belum diatur',
         institutionId: DEFAULT_INSTITUTION_ID,
+        role: 'student',
+        lastSeen: new Date().toISOString(),
       },
       { merge: true },
     ).catch(() => {});

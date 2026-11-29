@@ -11,6 +11,7 @@ import { saveProgressForKey, getProgressForKey, useProgress } from '../lib/progr
 import { readJsonStorage, writeJsonStorage } from '../lib/safe-storage';
 import { calculateQuizScore, createAttemptId, type QuizAttemptRecord } from '../lib/quiz-attempt';
 import { saveTopicQuizAttempt } from '../panel-guru/quizAttempts';
+import { auth } from '../lib/firebase';
 import type { Topic, TopicId } from '../types';
 
 interface SavedQuizSession {
@@ -374,11 +375,12 @@ function createInitialAttempt(topicId: TopicId, profile: ReturnType<typeof useAc
       ? {
           uid: profile.uid,
           name: profile.name,
+          email: auth?.currentUser?.email ?? undefined,
           className: profile.className,
           institutionId: profile.institutionId || DEFAULT_INSTITUTION_ID,
         }
       : profile?.role === 'teacher'
-        ? { uid: profile.uid, name: profile.name, className: '', institutionId: profile.institutionId || DEFAULT_INSTITUTION_ID }
+        ? { uid: profile.uid, name: profile.name, email: auth?.currentUser?.email ?? undefined, className: '', institutionId: profile.institutionId || DEFAULT_INSTITUTION_ID }
         : { uid: null, name: 'Siswa anonim', className: '', institutionId: DEFAULT_INSTITUTION_ID },
     answers: {},
     questionVersion: 'v1',

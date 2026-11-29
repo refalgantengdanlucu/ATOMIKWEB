@@ -133,6 +133,76 @@ export async function saveStudentActivity(activity: StudentActivity): Promise<vo
   const instId = activity.institutionId || DEFAULT_INSTITUTION_ID;
   const activityRef = doc(db, 'student_activities', activity.uid);
   await setDoc(activityRef, { ...activity, institutionId: instId }, { merge: true });
+
+  // Sinkronkan juga ringkasan lastSeen dan progress ke profile
+  try {
+    const profileRef = doc(db, 'profiles', activity.uid);
+    await setDoc(
+      profileRef,
+      {
+        name: activity.name,
+        className: activity.className,
+        email: activity.email || auth.currentUser.email || '',
+        lastSeen: activity.lastSeen,
+        progressPercent: activity.progressPercent ?? 0,
+        role: 'student',
+        institutionId: instId,
+      },
+      { merge: true },
+    );
+  } catch {
+    // Abaikan kegagalan minor sinkronisasi profil
+  }
+}
+
+export interface StudentProfileRecord {
+  uid: string;
+  name: string;
+  email?: string;
+  className?: string;
+  role?: string;
+  progressPercent?: number;
+  lastSeen?: string;
+  updatedAt?: string;
+}
+
+/**
+ * Berlangganan data profil siswa terdaftar untuk tampilan guru.
+ */
+export function subscribeStudentProfiles(
+  callback: (profiles: StudentProfileRecord[]) => void,
+): () => void {
+  if (!db || !isFirebaseConfigured) {
+    callback([]);
+    return () => {};
+  }
+  const q = query(collection(db, 'profiles'), limit(200));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: StudentProfileRecord[] = [];
+      snapshot.forEach((docSnap) => {
+        const d = docSnap.data();
+        if (d.role !== 'teacher') {
+          list.push({
+            uid: docSnap.id,
+            name: d.name || 'Siswa ATOMIKA',
+            email: d.email || '',
+            className: d.className || 'Belum diatur',
+            role: d.role || 'student',
+            progressPercent: typeof d.progressPercent === 'number' ? d.progressPercent : 0,
+            lastSeen: d.lastSeen || '',
+            updatedAt: d.updatedAt || '',
+          });
+        }
+      });
+      callback(list);
+    },
+    (error) => {
+      console.warn('Gagal memuat profil siswa:', error);
+      callback([]);
+    },
+  );
 }
 
 /**

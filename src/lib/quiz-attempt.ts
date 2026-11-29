@@ -6,6 +6,7 @@ export interface QuizAttemptRecord {
   studentIdentity: {
     uid: string | null;
     name: string;
+    email?: string;
     className: string;
     institutionId?: string;
   };

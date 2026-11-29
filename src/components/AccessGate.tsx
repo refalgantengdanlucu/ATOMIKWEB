@@ -9,6 +9,7 @@ import { TOPICS } from '../data/topics';
 import { SECTIONS } from '../data/sections';
 import type { AccessProfile } from '../lib/access-context';
 import { recordActivityForKey, useProgress } from '../lib/progress';
+import { auth } from '../lib/firebase';
 import { SkeletonBlock } from './Skeleton';
 
 export function AccessGate({ children }: { children: ReactNode }) {
@@ -119,14 +120,21 @@ export function StudentActivityReporter({ profile }: { profile: AccessProfile })
       activity: sectionId ? `${currentActivity} · Bagian ${sectionId}` : currentActivity,
       path: `${location.pathname}${location.search}`,
     });
+    const totalSectionsCount = TOPICS.reduce((acc, t) => acc + t.sectionIds.length, 0);
+    const progressPercent = totalSectionsCount > 0 ? Math.round((visitedSectionIds.length / totalSectionsCount) * 100) : 0;
+    const userEmail = auth?.currentUser?.email ?? undefined;
+
     const record: StudentActivity = {
       uid: profile.uid,
+      email: userEmail,
       institutionId: profile.institutionId || DEFAULT_INSTITUTION_ID,
       name: profile.name,
       className: profile.className,
       activity: currentActivity,
       path: `${location.pathname}${location.search}`,
       progressSummary,
+      visitedSectionIds,
+      progressPercent,
       lastSeen: new Date().toISOString(),
     };
     const activityStorageKey = getUserClassroomStorageKey(CLASSROOM_STORAGE_KEYS.activity, profile.uid);

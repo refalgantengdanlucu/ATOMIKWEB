@@ -7,7 +7,6 @@ import {
   serverTimestamp,
   setDoc,
   type Timestamp,
-  where,
 } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
 import { DEFAULT_INSTITUTION_ID } from '../lib/access-context';
@@ -18,8 +17,10 @@ export type AttemptType = 'diagnostic' | 'practice' | 'unknown';
 export interface TeacherQuizAttempt {
   id: string;
   uid: string | null;
+  email?: string | null;
   alias: string;
   className?: string | null;
+  institutionId?: string | null;
   moduleId: string | null;
   activityName: string;
   attemptType: AttemptType;
@@ -30,6 +31,7 @@ export interface TeacherQuizAttempt {
   answers: Record<string, string> | null;
   elapsedSeconds?: number | null;
   status?: 'in_progress' | 'submitted' | null;
+  submittedAt?: string | null;
   serverReceivedAt: Date | null;
 }
 
@@ -70,12 +72,14 @@ function normalizeAttempt(id: string, value: Record<string, unknown>): TeacherQu
   return {
     id,
     uid: typeof value.uid === 'string' ? value.uid : null,
+    email: typeof value.email === 'string' ? value.email : null,
     alias: typeof value.alias === 'string'
       ? value.alias
       : typeof value.uid === 'string'
         ? `Siswa-${value.uid.slice(0, 6)}`
         : 'Siswa tanpa alias',
     className: typeof value.className === 'string' ? value.className : null,
+    institutionId: typeof value.institutionId === 'string' ? value.institutionId : null,
     moduleId: typeof value.moduleId === 'string' ? value.moduleId : null,
     activityName: typeof value.activityName === 'string'
       ? value.activityName
@@ -92,13 +96,14 @@ function normalizeAttempt(id: string, value: Record<string, unknown>): TeacherQu
       ? value.elapsedSeconds
       : null,
     status: value.status === 'in_progress' || value.status === 'submitted' ? value.status : null,
+    submittedAt: typeof value.submittedAt === 'string' ? value.submittedAt : null,
     serverReceivedAt: normalizeServerTime(value.serverReceivedAt),
   };
 }
 
 export function subscribeAcceptedAttempts(
   onChange: (feed: AttemptFeed) => void,
-  institutionId: string,
+  institutionId?: string,
 ): () => void {
   if (!db) {
     onChange({
@@ -113,21 +118,18 @@ export function subscribeAcceptedAttempts(
   onChange({ status: 'loading', attempts: [], updatedAt: null });
   const attemptsQuery = query(
     collection(db, 'quiz_attempts'),
-    where('institutionId', '==', institutionId),
-    limit(200),
+    limit(300),
   );
   return onSnapshot(
     attemptsQuery,
-    { includeMetadataChanges: true },
     (snapshot) => {
-      if (snapshot.metadata.fromCache) return;
-
       const attempts = snapshot.docs
-        .filter((document) => !document.metadata.hasPendingWrites)
         .map((document) => normalizeAttempt(document.id, document.data()))
+        .filter((att) => !institutionId || !att.institutionId || att.institutionId === institutionId || att.institutionId === DEFAULT_INSTITUTION_ID)
         .sort(
           (left, right) =>
-            (right.serverReceivedAt?.getTime() ?? 0) - (left.serverReceivedAt?.getTime() ?? 0),
+            (right.serverReceivedAt?.getTime() ?? (right.submittedAt ? Date.parse(right.submittedAt) : 0)) -
+            (left.serverReceivedAt?.getTime() ?? (left.submittedAt ? Date.parse(left.submittedAt) : 0)),
         );
 
       onChange({
@@ -171,20 +173,23 @@ export async function saveTopicQuizAttempt({
     uid: string | null;
     name: string;
     className: string;
+    email?: string;
     institutionId?: string;
   };
 }): Promise<void> {
   const user = auth?.currentUser;
   if (!db || !user) throw new Error('Sesi Firebase diperlukan untuk mengirim hasil kuis.');
   const institutionId = studentIdentity.institutionId || DEFAULT_INSTITUTION_ID;
+  const userEmail = user.email || studentIdentity.email || '';
 
   const attemptRef = doc(db, 'quiz_attempts', attemptId);
   await setDoc(attemptRef, {
     id: attemptRef.id,
     uid: user.uid,
+    email: userEmail,
     institutionId,
     alias: studentIdentity.name || `Siswa-${user.uid.slice(0, 6)}`,
-    className: studentIdentity.className,
+    className: studentIdentity.className || 'Belum diatur',
     quizTitle: activityName,
     elapsedSeconds,
     status: 'submitted',
