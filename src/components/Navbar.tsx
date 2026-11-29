@@ -34,6 +34,11 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Presensi',
     icon: ClipboardCheck,
   },
+  {
+    to: '/login',
+    label: 'Masuk',
+    icon: LogIn,
+  },
 ];
 
 export function Navbar({ open, onClose, onToggle }: NavbarProps) {
@@ -51,7 +56,11 @@ export function Navbar({ open, onClose, onToggle }: NavbarProps) {
   const activeLinkRef = useRef<HTMLAnchorElement | null>(null);
   const activeIndicatorRef = useRef<HTMLSpanElement | null>(null);
   const navItems = teacherAccess === 'allowed'
-    ? [...NAV_ITEMS, { to: '/panel-guru', label: 'Panel Guru', icon: GraduationCap }]
+    ? [
+        ...NAV_ITEMS.filter((item) => item.to !== '/login'),
+        { to: '/panel-guru', label: 'Panel Guru', icon: GraduationCap },
+        { to: '/login', label: 'Masuk', icon: LogIn },
+      ]
     : NAV_ITEMS;
 
   useEffect(() => {
@@ -215,7 +224,9 @@ export function Navbar({ open, onClose, onToggle }: NavbarProps) {
       <button
         type="button"
         onClick={onToggle}
-        className="fixed right-3 top-3 z-[60] inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-[#F1E5D8] bg-white text-[#9A3412] shadow-md transition-colors hover:bg-[#FFF1E2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C2410C]"
+        className={`fixed left-3 top-3 z-[60] inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-[#F1E5D8] bg-white text-[#9A3412] shadow-md transition-all hover:bg-[#FFF1E2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C2410C] ${
+          open ? 'opacity-0 pointer-events-none' : 'opacity-100'
+        }`}
         aria-label={open ? 'Tutup navigasi' : 'Buka navigasi'}
         aria-expanded={open}
         aria-controls="site-navigation-drawer"
@@ -347,7 +358,7 @@ export function Navbar({ open, onClose, onToggle }: NavbarProps) {
             <LogOut className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
             <span>Keluar dari situs</span>
           </button>
-          {profile ? (
+          {profile && (
             <>
               <div className="min-w-0 px-2 text-left">
                 <p className="truncate text-xs font-bold text-white">{profile.name}</p>
@@ -355,32 +366,21 @@ export function Navbar({ open, onClose, onToggle }: NavbarProps) {
                   {profile.role === 'teacher' ? 'Guru' : `Siswa · ${profile.className}`}
                 </p>
               </div>
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                setConfirmation('account-logout');
-              }}
-              className="inline-flex min-h-11 w-full shrink-0 items-center gap-3 rounded-2xl border border-white/15 px-3 text-sm font-semibold text-orange-50 transition-colors hover:bg-white/12"
-              title="Keluar dari akun"
-              aria-label="Keluar dari akun"
-              aria-haspopup="dialog"
-            >
-              <LogOut className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
-              <span>Keluar dari akun</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  setConfirmation('account-logout');
+                }}
+                className="inline-flex min-h-11 w-full shrink-0 items-center gap-3 rounded-2xl border border-white/15 px-3 text-sm font-semibold text-orange-50 transition-colors hover:bg-white/12"
+                title="Keluar dari akun"
+                aria-label="Keluar dari akun"
+                aria-haspopup="dialog"
+              >
+                <LogOut className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+                <span>Keluar dari akun</span>
+              </button>
             </>
-          ) : (
-            <Link
-              to="/login"
-              onClick={onClose}
-              aria-label="Masuk ke akun ATOMIKA"
-              title="Masuk ke akun ATOMIKA"
-              className="inline-flex min-h-11 w-full shrink-0 items-center gap-3 rounded-2xl bg-[#FFF1E2] px-3 text-sm font-bold text-[#9A3412] shadow-sm transition-colors hover:bg-white"
-            >
-              <LogIn className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
-              <span>Masuk</span>
-            </Link>
           )}
 
           <div className="hidden items-center gap-2 px-2 text-[11px] text-orange-100/85 2xl:flex">
@@ -391,7 +391,7 @@ export function Navbar({ open, onClose, onToggle }: NavbarProps) {
         </div>
       </div>
       {logoutError && (
-        <p role="alert" className="fixed right-3 top-16 z-[60] rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 shadow-sm">
+        <p role="alert" className="fixed left-3 top-16 z-[60] rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 shadow-sm">
           {logoutError}
         </p>
       )}
