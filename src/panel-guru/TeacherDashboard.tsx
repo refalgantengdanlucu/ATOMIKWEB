@@ -329,26 +329,57 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
     const todayDateKey = getJakartaDateParts().dateKey;
     attendances.forEach((att) => {
       const key = att.uid;
-      let student = map.get(key);
-      if (!student) {
+      let existingStudent = map.get(key);
+      if (!existingStudent) {
         for (const s of map.values()) {
           if (s.name.trim().toLowerCase() === att.name.trim().toLowerCase()) {
-            student = s;
+            existingStudent = s;
             break;
           }
         }
       }
-      if (student) {
-        student.attendances.push(att);
-        if (att.dateKey === todayDateKey && !student.todayAttendance) {
-          student.todayAttendance = att;
-        }
-        if (!student.lastActivity || student.lastActivity === 'Mendaftar ke ATOMIKA') {
-          student.lastActivity = 'Presensi · Hadir';
-        }
-        if (Date.parse(att.checkedInAt) > (Date.parse(student.lastSeen) || 0)) {
-          student.lastSeen = att.checkedInAt;
-        }
+
+      let checkInIso = '';
+      try {
+        const parsed = parseAttendanceDate(att.attendedAt || att.checkedInAt);
+        checkInIso = parsed.toISOString();
+      } catch {
+        checkInIso = '';
+      }
+
+      const targetStudent: StudentAggregate = existingStudent || {
+        uid: att.uid,
+        name: att.name || 'Siswa ATOMIKA',
+        email: att.email || '',
+        className: att.className || 'Belum diatur',
+        lastSeen: checkInIso,
+        lastActivity: 'Presensi · Hadir',
+        lastPath: '/presensi',
+        progressSummary: '',
+        progressPercent: 0,
+        visitedSectionIds: [],
+        isActive: false,
+        attendances: [],
+        quizzes: { all: [] },
+        quizzesCompletedCount: 0,
+        averageQuizScore: null,
+        essaySubmissions: {},
+        essayAnsweredCount: 0,
+      };
+
+      if (!existingStudent) {
+        map.set(key, targetStudent);
+      }
+
+      targetStudent.attendances.push(att);
+      if (att.dateKey === todayDateKey && !targetStudent.todayAttendance) {
+        targetStudent.todayAttendance = att;
+      }
+      if (!targetStudent.lastActivity || targetStudent.lastActivity === 'Mendaftar ke ATOMIKA') {
+        targetStudent.lastActivity = 'Presensi · Hadir';
+      }
+      if (checkInIso && Date.parse(checkInIso) > (Date.parse(targetStudent.lastSeen) || 0)) {
+        targetStudent.lastSeen = checkInIso;
       }
     });
 

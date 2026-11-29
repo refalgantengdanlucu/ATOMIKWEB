@@ -16,6 +16,7 @@ import {
 } from '../../panel-guru/quizAttempts';
 import { getQuestionsForAttempt } from '../../panel-guru/questionBank';
 import { subscribeStudentActivities } from '../../lib/firebase-db';
+import { DEFAULT_INSTITUTION_ID } from '../../lib/access-context';
 import type { StudentActivity } from '../../lib/classroom';
 import { SkeletonTable } from '../Skeleton';
 
@@ -42,9 +43,9 @@ export function TeacherCurriculumQuizRecap({ institutionId }: TeacherCurriculumQ
   const [inspectAttempt, setInspectAttempt] = useState<TeacherQuizAttempt | null>(null);
 
   useEffect(() => {
-    if (!institutionId) return;
-    const unsubAttempts = subscribeAcceptedAttempts(setFeed, institutionId);
-    const unsubActivities = subscribeStudentActivities(setActivities, institutionId);
+    const targetInstId = institutionId || DEFAULT_INSTITUTION_ID;
+    const unsubAttempts = subscribeAcceptedAttempts(setFeed, targetInstId);
+    const unsubActivities = subscribeStudentActivities(setActivities, targetInstId);
     return () => {
       unsubAttempts();
       unsubActivities();

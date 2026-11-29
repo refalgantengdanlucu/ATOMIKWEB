@@ -9,12 +9,13 @@ import {
   where,
   type Timestamp,
 } from 'firebase/firestore';
-import { db, isFirebaseConfigured } from './firebase';
+import { auth, db, isFirebaseConfigured } from './firebase';
 import { DEFAULT_INSTITUTION_ID, isValidInstitutionId } from './access-context';
 import { readJsonStorage, writeJsonStorage } from './safe-storage';
+import { saveStudentActivity } from './firebase-db';
 import type { TopicId } from '../types';
 
-export interface EssaySubmission {
+export type EssaySubmission = {
   id: string;
   uid: string;
   email?: string | null;
@@ -32,7 +33,7 @@ export interface EssaySubmission {
   teacherScore?: number | null;
   teacherFeedback?: string | null;
   serverReceivedAt?: Date | null;
-}
+};
 
 function essayStorageKey(uid: string): string {
   return `atomika-essay-answers-v1:${uid}`;
@@ -47,6 +48,36 @@ function normalizeServerTime(value: unknown): Date | null {
     }
   }
   return null;
+}
+
+function scanLocalEssaySubmissions(institutionId?: string): EssaySubmission[] {
+  if (typeof window === 'undefined') return [];
+  const list: EssaySubmission[] = [];
+  const targetInstId = institutionId || DEFAULT_INSTITUTION_ID;
+
+  try {
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const key = window.localStorage.key(i);
+      if (key && key.startsWith('atomika-essay-answers-v1:')) {
+        const result = readJsonStorage<Record<string, EssaySubmission>>(key, {}).value;
+        if (result && typeof result === 'object') {
+          Object.values(result).forEach((item) => {
+            if (
+              item &&
+              item.id &&
+              (!institutionId || !item.institutionId || item.institutionId === targetInstId || item.institutionId === DEFAULT_INSTITUTION_ID)
+            ) {
+              list.push(item);
+            }
+          });
+        }
+      }
+    }
+  } catch (e) {
+    console.warn('Gagal membaca cache lokal essay:', e);
+  }
+
+  return list;
 }
 
 /**
@@ -77,16 +108,18 @@ export async function saveEssayAnswer({
   answer: string;
   institutionId?: string;
 }): Promise<EssaySubmission> {
+  const effectiveUid = auth?.currentUser?.uid || uid || 'anonymous';
+  const effectiveEmail = auth?.currentUser?.email || email || null;
   const instId = isValidInstitutionId(institutionId) ? institutionId : DEFAULT_INSTITUTION_ID;
   const now = new Date().toISOString();
-  const submissionId = `${uid}_${questionId}`;
+  const submissionId = `${effectiveUid}_${questionId}`;
 
   const submission: EssaySubmission = {
     id: submissionId,
-    uid,
-    email: email ?? null,
+    uid: effectiveUid,
+    email: effectiveEmail,
     institutionId: instId,
-    studentName: studentName.trim() || 'Siswa ATOMIKA',
+    studentName: studentName.trim() || auth?.currentUser?.displayName || (effectiveUid !== 'anonymous' ? `Siswa-${effectiveUid.slice(0, 6)}` : 'Siswa ATOMIKA'),
     className: className.trim() || 'Belum diatur',
     questionId,
     questionNumber,
@@ -98,13 +131,43 @@ export async function saveEssayAnswer({
     updatedAt: now,
   };
 
-  // Simpan secara lokal segera untuk persistensi instan
-  const localCache = readJsonStorage<Record<string, EssaySubmission>>(essayStorageKey(uid), {}).value || {};
+  // 1. Simpan secara lokal segera untuk persistensi instan
+  const localCache = readJsonStorage<Record<string, EssaySubmission>>(essayStorageKey(effectiveUid), {}).value || {};
   localCache[questionId] = submission;
-  writeJsonStorage(essayStorageKey(uid), localCache);
+  writeJsonStorage(essayStorageKey(effectiveUid), localCache);
 
-  // Simpan ke Firestore jika tersedia
-  if (uid !== 'anonymous' && db && isFirebaseConfigured) {
+  // 2. Catat aktivitas murid agar langsung tercermin di dashboard guru
+  try {
+    await saveStudentActivity({
+      uid: effectiveUid,
+      name: submission.studentName,
+      email: submission.email || '',
+      className: submission.className,
+      institutionId: instId,
+      activity: `Latihan Essay · ${subtopicTitle} (Soal ${questionNumber})`,
+      path: '/kuis/essay',
+      progressSummary: `Menjawab essay soal ${questionNumber} (${subtopicTitle})`,
+      lastSeen: now,
+    });
+  } catch (err) {
+    console.warn('Gagal mencatat aktivitas essay siswa:', err);
+  }
+
+  // 3. Dispatch event agar UI tab di browser yang sama langsung me-refresh
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(
+        new CustomEvent('classroom-storage-update', {
+          detail: { type: 'essay', uid: effectiveUid, submissionId },
+        })
+      );
+    } catch {
+      // Abaikan di lingkungan non-browser
+    }
+  }
+
+  // 4. Simpan ke Firestore jika tersedia
+  if (effectiveUid !== 'anonymous' && db && isFirebaseConfigured) {
     try {
       const essayDocRef = doc(db, 'essay_submissions', submissionId);
       await setDoc(
@@ -177,24 +240,37 @@ export function subscribeAllEssaySubmissions(
   institutionId?: string,
 ): () => void {
   const instId = institutionId || DEFAULT_INSTITUTION_ID;
+
+  // Berikan data awal dari cache lokal segera
+  const localList = scanLocalEssaySubmissions(institutionId);
+  if (localList.length > 0) {
+    callback(localList.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)));
+  }
+
   if (!db || !isFirebaseConfigured) {
-    callback([]);
+    if (localList.length === 0) {
+      callback([]);
+    }
     return () => {};
   }
 
-  try {
-    const q = query(
-      collection(db, 'essay_submissions'),
-    );
+  let unsubFirestore: (() => void) = () => {};
 
-    return onSnapshot(
+  try {
+    const q = query(collection(db, 'essay_submissions'));
+
+    unsubFirestore = onSnapshot(
       q,
       (snapshot) => {
-        const items: EssaySubmission[] = [];
+        const mergedMap = new Map<string, EssaySubmission>();
+        // Masukkan lokal terlebih dahulu
+        scanLocalEssaySubmissions(institutionId).forEach((s) => mergedMap.set(s.id, s));
+
+        // Gabungkan dan perbarui dengan data Firestore
         snapshot.forEach((docSnap) => {
           const data = docSnap.data();
           if (!institutionId || !data.institutionId || data.institutionId === instId || data.institutionId === DEFAULT_INSTITUTION_ID) {
-            items.push({
+            mergedMap.set(docSnap.id, {
               id: docSnap.id,
               uid: data.uid,
               email: data.email || null,
@@ -217,19 +293,40 @@ export function subscribeAllEssaySubmissions(
         });
 
         // Urutkan berdasarkan waktu pembaruan terbaru
-        items.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+        const items = Array.from(mergedMap.values()).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
         callback(items);
       },
       (error) => {
         console.error('Gagal mengambil data essay dari Firestore:', error);
-        callback([]);
+        const cached = scanLocalEssaySubmissions(institutionId).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+        callback(cached);
       },
     );
   } catch (err) {
     console.error('Error saat subscribe essay submissions:', err);
-    callback([]);
-    return () => {};
+    callback(scanLocalEssaySubmissions(institutionId));
   }
+
+  const handleStorageUpdate = (event: Event) => {
+    const customEvt = event as CustomEvent<{ type?: string }>;
+    if (!customEvt.detail || customEvt.detail.type?.startsWith('essay')) {
+      const items = scanLocalEssaySubmissions(institutionId).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+      if (items.length > 0) {
+        callback(items);
+      }
+    }
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('classroom-storage-update', handleStorageUpdate);
+  }
+
+  return () => {
+    unsubFirestore();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('classroom-storage-update', handleStorageUpdate);
+    }
+  };
 }
 
 /**
@@ -240,8 +337,6 @@ export async function gradeEssaySubmission(
   teacherScore?: number | null,
   teacherFeedback?: string,
 ): Promise<void> {
-  if (!db || !isFirebaseConfigured) return;
-
   let subId = '';
   let scoreVal: number | null = null;
   let feedbackVal = '';
@@ -256,14 +351,45 @@ export async function gradeEssaySubmission(
     feedbackVal = teacherFeedback || '';
   }
 
-  const essayDocRef = doc(db, 'essay_submissions', subId);
-  await setDoc(
-    essayDocRef,
-    {
-      teacherScore: scoreVal,
-      teacherFeedback: feedbackVal.trim(),
-      gradedAt: new Date().toISOString(),
-    },
-    { merge: true },
-  );
+  // Perbarui cache lokal jika ada
+  if (typeof window !== 'undefined') {
+    try {
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const key = window.localStorage.key(i);
+        if (key && key.startsWith('atomika-essay-answers-v1:')) {
+          const result = readJsonStorage<Record<string, EssaySubmission>>(key, {}).value;
+          if (result && typeof result === 'object') {
+            for (const item of Object.values(result)) {
+              if (item.id === subId) {
+                item.teacherScore = scoreVal;
+                item.teacherFeedback = feedbackVal;
+                writeJsonStorage(key, result);
+                break;
+              }
+            }
+          }
+        }
+      }
+      window.dispatchEvent(
+        new CustomEvent('classroom-storage-update', {
+          detail: { type: 'essay-grade', submissionId: subId, score: scoreVal },
+        })
+      );
+    } catch (e) {
+      console.warn('Gagal memperbarui nilai essay di cache lokal:', e);
+    }
+  }
+
+  if (db && isFirebaseConfigured) {
+    const essayDocRef = doc(db, 'essay_submissions', subId);
+    await setDoc(
+      essayDocRef,
+      {
+        teacherScore: scoreVal,
+        teacherFeedback: feedbackVal.trim(),
+        gradedAt: new Date().toISOString(),
+      },
+      { merge: true },
+    );
+  }
 }

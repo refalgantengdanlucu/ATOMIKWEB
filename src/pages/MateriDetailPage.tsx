@@ -14,13 +14,16 @@ import {
   X,
 } from 'lucide-react';
 import { useProgress } from '../lib/progress';
+import { useAccess } from '../lib/access-context';
+import { recordStudentSectionProgress } from '../lib/firebase-db';
 
 export function MateriDetailPage() {
   const { topicId } = useParams<{ topicId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
-  const { progress, markAsRead } = useProgress();
+  const { profile } = useAccess();
+  const { progress, markAsRead } = useProgress({ uid: profile?.uid ?? null });
   const visited = progress.visitedSectionIds;
 
   // Mobile sidebar toggle
@@ -49,11 +52,12 @@ export function MateriDetailPage() {
     if (activeSection && activeSection.id !== prevActiveSectionIdRef.current) {
       prevActiveSectionIdRef.current = activeSection.id;
       markAsRead(activeSection.id);
+      void recordStudentSectionProgress(profile, activeSection.id);
       window.dispatchEvent(new CustomEvent('atomika-student-section-read', {
         detail: { sectionId: activeSection.id },
       }));
     }
-  }, [activeSection, markAsRead]);
+  }, [activeSection, markAsRead, profile]);
 
   if (!topic || topicSections.length === 0) {
     return (

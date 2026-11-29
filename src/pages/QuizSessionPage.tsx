@@ -158,7 +158,7 @@ function QuizSession({ topic, storageKey }: { topic: Topic; storageKey: string }
       },
     });
 
-    if (profile?.role === 'student') {
+    if (profile?.role === 'student' || auth?.currentUser || completedAttempt.studentIdentity.uid) {
       setSyncStatus('pending');
       void saveTopicQuizAttempt({
         attemptId: completedAttempt.id,
@@ -368,20 +368,23 @@ function QuizSession({ topic, storageKey }: { topic: Topic; storageKey: string }
 }
 
 function createInitialAttempt(topicId: TopicId, profile: ReturnType<typeof useAccess>['profile']): QuizAttemptRecord {
+  const currentAuthUser = auth?.currentUser;
+  const effectiveUid = profile?.uid || currentAuthUser?.uid || null;
+  const effectiveName = profile?.name || currentAuthUser?.displayName || (effectiveUid ? `Siswa-${effectiveUid.slice(0, 6)}` : 'Siswa ATOMIKA');
+  const effectiveEmail = currentAuthUser?.email || (profile && 'email' in profile ? (profile as { email?: string }).email : undefined);
+  const effectiveClass = (profile && 'className' in profile ? profile.className : '') || '';
+  const effectiveInst = profile?.institutionId || DEFAULT_INSTITUTION_ID;
+
   return {
     id: createAttemptId(),
     topicId,
-    studentIdentity: profile?.role === 'student'
-      ? {
-          uid: profile.uid,
-          name: profile.name,
-          email: auth?.currentUser?.email ?? undefined,
-          className: profile.className,
-          institutionId: profile.institutionId || DEFAULT_INSTITUTION_ID,
-        }
-      : profile?.role === 'teacher'
-        ? { uid: profile.uid, name: profile.name, email: auth?.currentUser?.email ?? undefined, className: '', institutionId: profile.institutionId || DEFAULT_INSTITUTION_ID }
-        : { uid: null, name: 'Siswa anonim', className: '', institutionId: DEFAULT_INSTITUTION_ID },
+    studentIdentity: {
+      uid: effectiveUid,
+      name: effectiveName,
+      email: effectiveEmail,
+      className: effectiveClass,
+      institutionId: effectiveInst,
+    },
     answers: {},
     questionVersion: 'v1',
     score: 0,

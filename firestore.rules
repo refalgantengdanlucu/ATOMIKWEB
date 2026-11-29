@@ -33,6 +33,10 @@ service cloud.firestore {
             request.auth.token.email != null
             && request.auth.token.email.lower() == 'wildatuzzahrah@gmail.com'
           )
+          || (
+            exists(teacherPath(request.auth.uid))
+            && get(teacherPath(request.auth.uid)).data.role == 'teacher'
+          )
         );
     }
 
@@ -69,7 +73,7 @@ service cloud.firestore {
     function validQuizAttempt(data, attemptId) {
       return isSignedIn()
         && request.auth.uid == data.uid
-        && data.id == attemptId
+        && (data.id == attemptId || !('id' in data))
         && (!('institutionId' in data) || isValidInstitutionId(data.institutionId))
         && data.moduleId is string
         && data.score is number
@@ -112,21 +116,22 @@ service cloud.firestore {
     }
 
     match /student_activities/{userId} {
-      allow read: if (isSignedIn() && request.auth.uid == userId)
-        || isTeacherAccount()
+      allow read: if isTeacherAccount()
+        || (isSignedIn() && request.auth.uid == userId)
         || isTeacherFor(resource.data.institutionId);
-      allow create, update: if request.auth.uid == userId
+      allow create, update: if isSignedIn()
+        && request.auth.uid == userId
         && validStudentActivity(request.resource.data, userId);
-      allow delete: if false;
+      allow delete: if isTeacherAccount();
     }
 
     match /quiz_attempts/{attemptId} {
-      allow read: if (isSignedIn() && resource.data.uid == request.auth.uid)
-        || isTeacherAccount()
+      allow read: if isTeacherAccount()
+        || (isSignedIn() && resource.data.uid == request.auth.uid)
         || isTeacherFor(resource.data.institutionId);
       allow create: if isSignedIn()
         && validQuizAttempt(request.resource.data, attemptId);
-      allow update, delete: if false;
+      allow update, delete: if isTeacherAccount();
     }
 
     match /attendance_records/{recordId} {

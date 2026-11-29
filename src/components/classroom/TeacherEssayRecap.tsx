@@ -16,6 +16,7 @@ import {
 } from '../../lib/essay-db';
 import { ESSAY_QUESTIONS, ESSAY_SUBTOPICS } from '../../data/essayQuestions';
 import { subscribeStudentActivities } from '../../lib/firebase-db';
+import { DEFAULT_INSTITUTION_ID } from '../../lib/access-context';
 import type { StudentActivity } from '../../lib/classroom';
 import type { TopicId } from '../../types';
 
@@ -39,9 +40,9 @@ export function TeacherEssayRecap({ institutionId }: TeacherEssayRecapProps) {
   const [saveSuccessMap, setSaveSuccessMap] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    if (!institutionId) return;
-    const unsubSubmissions = subscribeAllEssaySubmissions(setSubmissions, institutionId);
-    const unsubActivities = subscribeStudentActivities(setActivities, institutionId);
+    const targetInstId = institutionId || DEFAULT_INSTITUTION_ID;
+    const unsubSubmissions = subscribeAllEssaySubmissions(setSubmissions, targetInstId);
+    const unsubActivities = subscribeStudentActivities(setActivities, targetInstId);
     return () => {
       unsubSubmissions();
       unsubActivities();

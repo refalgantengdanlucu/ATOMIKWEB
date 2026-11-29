@@ -5,7 +5,7 @@ import {
   getAuth,
   setPersistence,
 } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import { getFirestore, initializeFirestore } from 'firebase/firestore';
 import { getStorageItem, setStorageItem } from './safe-storage';
 
 function stripQuotes(value?: string) {
@@ -48,7 +48,15 @@ const firebaseApp = isFirebaseConfigured
   : null;
 
 export const auth = firebaseApp ? getAuth(firebaseApp) : null;
-export const db = firebaseApp ? getFirestore(firebaseApp) : null;
+export const db = firebaseApp
+  ? (() => {
+      try {
+        return initializeFirestore(firebaseApp, { ignoreUndefinedProperties: true });
+      } catch {
+        return getFirestore(firebaseApp);
+      }
+    })()
+  : null;
 
 const rememberSessionKey = 'atomika-remember-session-v1';
 

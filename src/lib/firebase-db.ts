@@ -15,6 +15,8 @@ import { auth, db, isFirebaseConfigured } from './firebase';
 import { DEFAULT_INSTITUTION_ID, isValidInstitutionId } from './access-context';
 import type { AccessProfile } from './access-context';
 import type { StudentActivity, TrackedQuizResult } from './classroom';
+import { TOPICS } from '../data/topics';
+import { SECTIONS } from '../data/sections';
 
 export interface FirestoreAttendanceRecord {
   uid: string;
@@ -546,37 +548,131 @@ export function subscribeAttendanceHistory(
 }
 
 /**
- * Menyimpan aktivitas siswa ke koleksi 'student_activities'.
+ * Menyimpan aktivitas siswa ke koleksi 'student_activities' dan sinkronisasi lokal.
  */
 export async function saveStudentActivity(activity: StudentActivity): Promise<void> {
-  if (!db || !isFirebaseConfigured) return;
-  if (!activity.uid) throw new Error('UID siswa diperlukan untuk menyimpan aktivitas.');
-  if (!auth?.currentUser || auth.currentUser.uid !== activity.uid) {
-    throw new Error('Sesi Firebase tidak cocok dengan pemilik aktivitas.');
-  }
+  const finalUid = activity.uid || auth?.currentUser?.uid;
+  if (!finalUid) return;
   const instId = activity.institutionId || DEFAULT_INSTITUTION_ID;
-  const activityRef = doc(db, 'student_activities', activity.uid);
-  await setDoc(activityRef, { ...activity, institutionId: instId }, { merge: true });
+  const finalEmail = activity.email || auth?.currentUser?.email || '';
 
-  // Sinkronkan juga ringkasan lastSeen dan progress ke profile
-  try {
-    const profileRef = doc(db, 'profiles', activity.uid);
-    await setDoc(
-      profileRef,
-      {
-        name: activity.name,
-        className: activity.className,
-        email: activity.email || auth.currentUser.email || '',
-        lastSeen: activity.lastSeen,
-        progressPercent: activity.progressPercent ?? 0,
-        role: 'student',
-        institutionId: instId,
-      },
-      { merge: true },
-    );
-  } catch {
-    // Abaikan kegagalan minor sinkronisasi profil
+  const cleanActivity: StudentActivity = {
+    uid: finalUid,
+    email: finalEmail,
+    institutionId: instId,
+    name: activity.name || auth?.currentUser?.displayName || 'Siswa ATOMIKA',
+    className: activity.className || 'Belum diatur',
+    activity: activity.activity || 'Sedang belajar',
+    path: activity.path || '/',
+    progressSummary: activity.progressSummary || '',
+    visitedSectionIds: activity.visitedSectionIds || [],
+    progressPercent: activity.progressPercent ?? 0,
+    lastSeen: activity.lastSeen || new Date().toISOString(),
+  };
+
+  // 1. Simpan ke local storage agar dapat dipantau seketika
+  if (typeof window !== 'undefined') {
+    try {
+      const storageKey = `atomika-classroom-activity-v1:uid:${finalUid}`;
+      window.localStorage.setItem(storageKey, JSON.stringify(cleanActivity));
+
+      // Simpan juga ke array global
+      const rawArr = window.localStorage.getItem('atomika-classroom-activity-v1');
+      const list = rawArr ? JSON.parse(rawArr) : [];
+      const filtered = Array.isArray(list) ? list.filter((item: StudentActivity) => item.uid !== finalUid) : [];
+      filtered.push(cleanActivity);
+      window.localStorage.setItem('atomika-classroom-activity-v1', JSON.stringify(filtered));
+
+      window.dispatchEvent(new Event('classroom-storage-update'));
+    } catch {}
   }
+
+  // 2. Simpan ke Firestore jika tersedia
+  if (db && isFirebaseConfigured) {
+    try {
+      const activityRef = doc(db, 'student_activities', finalUid);
+      await setDoc(activityRef, cleanActivity, { merge: true });
+
+      // Sinkronkan juga ringkasan lastSeen dan progress ke profile
+      const profileRef = doc(db, 'profiles', finalUid);
+      await setDoc(
+        profileRef,
+        {
+          uid: finalUid,
+          name: cleanActivity.name,
+          className: cleanActivity.className,
+          email: finalEmail,
+          lastSeen: cleanActivity.lastSeen,
+          progressPercent: cleanActivity.progressPercent,
+          role: 'student',
+          institutionId: instId,
+        },
+        { merge: true },
+      );
+    } catch (err) {
+      console.warn('Simpan aktivitas Firestore notice:', err);
+    }
+  }
+}
+
+/**
+ * Mencatat progres pembacaan subbab materi siswa ke Firestore, profiles, dan local storage.
+ */
+export async function recordStudentSectionProgress(
+  profile: AccessProfile | null,
+  sectionId: string,
+): Promise<void> {
+  const currentUser = auth?.currentUser;
+  const isTeacher = profile?.role === 'teacher' || (currentUser?.email && currentUser.email.toLowerCase() === 'wildatuzzahrah@gmail.com');
+  if (isTeacher) return;
+
+  const effectiveUid = profile?.uid || currentUser?.uid;
+  if (!effectiveUid) return;
+
+  const visitKey = `atomika-student-visits-v1:${effectiveUid}`;
+  let visitedSectionIds: string[] = [];
+  try {
+    const savedVisits = window.localStorage.getItem(visitKey);
+    visitedSectionIds = savedVisits ? (JSON.parse(savedVisits) as string[]) : [];
+  } catch {}
+
+  if (sectionId && SECTIONS.some((item) => item.id === sectionId) && !visitedSectionIds.includes(sectionId)) {
+    visitedSectionIds = [...visitedSectionIds, sectionId];
+    try {
+      window.localStorage.setItem(visitKey, JSON.stringify(visitedSectionIds));
+    } catch {}
+  }
+
+  const currentSection = SECTIONS.find((s) => s.id === sectionId);
+  const currentTopic = TOPICS.find((t) => t.id === currentSection?.topicId);
+  const totalSectionsCount = TOPICS.reduce((acc, t) => acc + t.sectionIds.length, 0);
+  const progressPercent = totalSectionsCount > 0 ? Math.round((visitedSectionIds.length / totalSectionsCount) * 100) : 0;
+  const progressSummary = TOPICS.map((topic, index) => {
+    const count = topic.sectionIds.filter((id) => visitedSectionIds.includes(id)).length;
+    return `T${index + 1} ${count}/${topic.sectionIds.length}`;
+  }).join(' · ');
+
+  const currentActivity = currentSection && currentTopic
+    ? `Materi · ${currentTopic.title} · ${currentSection.title}`
+    : 'Materi Pembelajaran';
+
+  const effectiveName = profile?.name || currentUser?.displayName || `Siswa-${effectiveUid.slice(0, 6)}`;
+  const effectiveEmail = (profile && 'email' in profile ? (profile as { email?: string }).email : null) || currentUser?.email || '';
+  const effectiveClass = (profile && 'className' in profile ? profile.className : '') || 'Belum diatur';
+
+  await saveStudentActivity({
+    uid: effectiveUid,
+    name: effectiveName,
+    className: effectiveClass,
+    email: effectiveEmail,
+    institutionId: profile?.institutionId || DEFAULT_INSTITUTION_ID,
+    activity: currentActivity,
+    path: `/materi/${currentTopic?.id || 't1'}?s=${sectionId}`,
+    progressSummary,
+    visitedSectionIds,
+    progressPercent,
+    lastSeen: new Date().toISOString(),
+  });
 }
 
 export interface StudentProfileRecord {
@@ -631,33 +727,114 @@ export function subscribeStudentProfiles(
 
 /**
  * Berlangganan (realtime listener) data aktivitas siswa untuk tampilan guru.
+ * Menggabungkan penyimpanan lokal dan Firestore secara instan tanpa terhambat filter query.
  */
 export function subscribeStudentActivities(
   callback: (activities: StudentActivity[]) => void,
   institutionId?: string,
 ): () => void {
   const instId = institutionId || DEFAULT_INSTITUTION_ID;
-  if (!db || !isFirebaseConfigured || !isValidInstitutionId(instId)) {
-    callback([]);
-    return () => {};
+
+  // Baca aktivitas dari localStorage
+  const getLocalActivities = (): StudentActivity[] => {
+    const list: StudentActivity[] = [];
+    if (typeof window === 'undefined') return list;
+    try {
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const k = window.localStorage.key(i);
+        if (k && k.startsWith('atomika-classroom-activity-v1:uid:')) {
+          const raw = window.localStorage.getItem(k);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object' && parsed.uid) {
+              list.push(parsed as StudentActivity);
+            }
+          }
+        }
+      }
+      const rawArr = window.localStorage.getItem('atomika-classroom-activity-v1');
+      if (rawArr) {
+        const parsed = JSON.parse(rawArr);
+        if (Array.isArray(parsed)) {
+          parsed.forEach((item) => {
+            if (item && item.uid && !list.some((l) => l.uid === item.uid)) {
+              list.push(item);
+            }
+          });
+        }
+      }
+    } catch {}
+    return list;
+  };
+
+  const initialLocal = getLocalActivities();
+  callback(initialLocal);
+
+  if (!db || !isFirebaseConfigured) {
+    const handleStorage = () => callback(getLocalActivities());
+    window.addEventListener('classroom-storage-update', handleStorage);
+    return () => window.removeEventListener('classroom-storage-update', handleStorage);
   }
 
-  const q = query(
-    collection(db, 'student_activities'),
-    where('institutionId', '==', instId),
-    limit(100),
-  );
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const items: StudentActivity[] = [];
-      snapshot.forEach((d) => items.push(d.data() as StudentActivity));
-      callback(items.sort((a, b) => Date.parse(b.lastSeen) - Date.parse(a.lastSeen)));
-    },
-    (error) => {
-      console.error('Gagal mengambil data aktivitas dari Firebase:', error);
+  let remoteActivities: StudentActivity[] = [];
+
+  const deliverMerged = () => {
+    const local = getLocalActivities();
+    const map = new Map<string, StudentActivity>();
+
+    for (const act of local) {
+      if (act.uid) map.set(act.uid, act);
     }
-  );
+    for (const act of remoteActivities) {
+      if (act.uid) {
+        const existing = map.get(act.uid);
+        if (!existing || (Date.parse(act.lastSeen) || 0) >= (Date.parse(existing.lastSeen) || 0)) {
+          // Merge visitedSectionIds if remote or local has more
+          const localVisits = existing?.visitedSectionIds || [];
+          const remoteVisits = act.visitedSectionIds || [];
+          const combinedVisits = Array.from(new Set([...localVisits, ...remoteVisits]));
+          map.set(act.uid, {
+            ...existing,
+            ...act,
+            visitedSectionIds: combinedVisits,
+            progressPercent: Math.max(existing?.progressPercent ?? 0, act.progressPercent ?? 0),
+          });
+        }
+      }
+    }
+
+    const merged = Array.from(map.values())
+      .filter((act) => !institutionId || !act.institutionId || act.institutionId === instId || act.institutionId === DEFAULT_INSTITUTION_ID)
+      .sort((a, b) => (Date.parse(b.lastSeen) || 0) - (Date.parse(a.lastSeen) || 0));
+
+    callback(merged);
+  };
+
+  let unsubFirestore: (() => void) | null = null;
+  try {
+    const q = query(collection(db, 'student_activities'), limit(200));
+    unsubFirestore = onSnapshot(
+      q,
+      (snapshot) => {
+        remoteActivities = snapshot.docs.map((d) => d.data() as StudentActivity);
+        deliverMerged();
+      },
+      (error) => {
+        console.warn('Gagal membaca student_activities di Firestore:', error);
+        deliverMerged();
+      },
+    );
+  } catch (err) {
+    console.warn('Firestore student_activities listener error:', err);
+  }
+
+  const handleStorage = () => deliverMerged();
+  window.addEventListener('classroom-storage-update', handleStorage);
+
+  return () => {
+    if (unsubFirestore) unsubFirestore();
+    window.removeEventListener('classroom-storage-update', handleStorage);
+  };
 }
 /**
  * Menyimpan hasil pengerjaan kuis ke koleksi 'quiz_attempts'.

@@ -8,8 +8,10 @@ import {
   setDoc,
   type Timestamp,
 } from 'firebase/firestore';
-import { auth, db } from '../lib/firebase';
+import { auth, db, isFirebaseConfigured } from '../lib/firebase';
 import { DEFAULT_INSTITUTION_ID } from '../lib/access-context';
+import { saveStudentActivity } from '../lib/firebase-db';
+import { readJsonStorage, writeJsonStorage } from '../lib/safe-storage';
 import type { TopicId } from '../types';
 
 export type AttemptType = 'diagnostic' | 'practice' | 'unknown';
@@ -41,6 +43,8 @@ export interface AttemptFeed {
   updatedAt: Date | null;
   error?: string;
 }
+
+const QUIZ_ATTEMPTS_STORAGE_KEY = 'atomika-classroom-attempts-v1';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -101,30 +105,70 @@ function normalizeAttempt(id: string, value: Record<string, unknown>): TeacherQu
   };
 }
 
+function getLocalQuizAttempts(): TeacherQuizAttempt[] {
+  if (typeof window === 'undefined') return [];
+  const stored = readJsonStorage<Record<string, unknown>[]>(QUIZ_ATTEMPTS_STORAGE_KEY, []).value;
+  if (!Array.isArray(stored)) return [];
+  return stored.map((item, idx) => {
+    const id = typeof item.id === 'string' ? item.id : `local-attempt-${idx}`;
+    return normalizeAttempt(id, item);
+  });
+}
+
+function saveLocalQuizAttempt(attempt: Record<string, unknown>): void {
+  if (typeof window === 'undefined') return;
+  const current = readJsonStorage<Record<string, unknown>[]>(QUIZ_ATTEMPTS_STORAGE_KEY, []).value || [];
+  const filtered = Array.isArray(current) ? current.filter((a) => a.id !== attempt.id) : [];
+  filtered.unshift(attempt);
+  writeJsonStorage(QUIZ_ATTEMPTS_STORAGE_KEY, filtered.slice(0, 300));
+}
+
 export function subscribeAcceptedAttempts(
   onChange: (feed: AttemptFeed) => void,
   institutionId?: string,
 ): () => void {
-  if (!db) {
+  const localAttempts = getLocalQuizAttempts().filter(
+    (att) => !institutionId || !att.institutionId || att.institutionId === institutionId || att.institutionId === DEFAULT_INSTITUTION_ID
+  );
+
+  if (localAttempts.length > 0) {
     onChange({
-      status: 'error',
-      attempts: [],
-      updatedAt: null,
-      error: 'Firestore belum dikonfigurasi.',
+      status: 'ready',
+      attempts: localAttempts,
+      updatedAt: new Date(),
     });
+  } else {
+    onChange({ status: 'loading', attempts: [], updatedAt: null });
+  }
+
+  if (!db) {
+    if (localAttempts.length === 0) {
+      onChange({
+        status: 'error',
+        attempts: [],
+        updatedAt: null,
+        error: 'Firestore belum dikonfigurasi.',
+      });
+    }
     return () => {};
   }
 
-  onChange({ status: 'loading', attempts: [], updatedAt: null });
   const attemptsQuery = query(
     collection(db, 'quiz_attempts'),
     limit(300),
   );
-  return onSnapshot(
+
+  const unsubFirestore = onSnapshot(
     attemptsQuery,
     (snapshot) => {
-      const attempts = snapshot.docs
-        .map((document) => normalizeAttempt(document.id, document.data()))
+      const remoteMap = new Map<string, TeacherQuizAttempt>();
+      getLocalQuizAttempts().forEach((att) => remoteMap.set(att.id, att));
+      snapshot.docs.forEach((document) => {
+        const att = normalizeAttempt(document.id, document.data());
+        remoteMap.set(att.id, att);
+      });
+
+      const attempts = Array.from(remoteMap.values())
         .filter((att) => !institutionId || !att.institutionId || att.institutionId === institutionId || att.institutionId === DEFAULT_INSTITUTION_ID)
         .sort(
           (left, right) =>
@@ -140,14 +184,59 @@ export function subscribeAcceptedAttempts(
     },
     (error) => {
       console.error('Gagal memuat hasil kuis Panel Guru:', error);
-      onChange({
-        status: 'error',
-        attempts: [],
-        updatedAt: null,
-        error: 'Hasil kuis gagal dimuat. Periksa koneksi dan aturan akses Firestore.',
-      });
+      const cached = getLocalQuizAttempts().filter(
+        (att) => !institutionId || !att.institutionId || att.institutionId === institutionId || att.institutionId === DEFAULT_INSTITUTION_ID
+      );
+      if (cached.length > 0) {
+        onChange({
+          status: 'ready',
+          attempts: cached,
+          updatedAt: new Date(),
+        });
+      } else {
+        onChange({
+          status: 'error',
+          attempts: [],
+          updatedAt: null,
+          error: 'Hasil kuis gagal dimuat. Periksa koneksi dan aturan akses Firestore.',
+        });
+      }
     }
   );
+
+  const handleStorageUpdate = (event: Event) => {
+    const customEvt = event as CustomEvent<{ type?: string }>;
+    if (!customEvt.detail || customEvt.detail.type === 'quiz' || customEvt.detail.type === 'activity') {
+      const remoteMap = new Map<string, TeacherQuizAttempt>();
+      getLocalQuizAttempts().forEach((att) => remoteMap.set(att.id, att));
+      const attempts = Array.from(remoteMap.values())
+        .filter((att) => !institutionId || !att.institutionId || att.institutionId === institutionId || att.institutionId === DEFAULT_INSTITUTION_ID)
+        .sort(
+          (left, right) =>
+            (right.serverReceivedAt?.getTime() ?? (right.submittedAt ? Date.parse(right.submittedAt) : 0)) -
+            (left.serverReceivedAt?.getTime() ?? (left.submittedAt ? Date.parse(left.submittedAt) : 0)),
+        );
+
+      if (attempts.length > 0) {
+        onChange({
+          status: 'ready',
+          attempts,
+          updatedAt: new Date(),
+        });
+      }
+    }
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('classroom-storage-update', handleStorageUpdate);
+  }
+
+  return () => {
+    unsubFirestore();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('classroom-storage-update', handleStorageUpdate);
+    }
+  };
 }
 
 export async function saveTopicQuizAttempt({
@@ -178,18 +267,20 @@ export async function saveTopicQuizAttempt({
   };
 }): Promise<void> {
   const user = auth?.currentUser;
-  if (!db || !user) throw new Error('Sesi Firebase diperlukan untuk mengirim hasil kuis.');
+  const effectiveUid = user?.uid || studentIdentity.uid || 'anonymous-student';
   const institutionId = studentIdentity.institutionId || DEFAULT_INSTITUTION_ID;
-  const userEmail = user.email || studentIdentity.email || '';
+  const userEmail = user?.email || studentIdentity.email || '';
+  const alias = studentIdentity.name || user?.displayName || (user ? `Siswa-${user.uid.slice(0, 6)}` : 'Siswa ATOMIKA');
+  const className = studentIdentity.className || 'Belum diatur';
+  const submittedAt = new Date().toISOString();
 
-  const attemptRef = doc(db, 'quiz_attempts', attemptId);
-  await setDoc(attemptRef, {
-    id: attemptRef.id,
-    uid: user.uid,
+  const attemptData: Record<string, unknown> = {
+    id: attemptId,
+    uid: effectiveUid,
     email: userEmail,
     institutionId,
-    alias: studentIdentity.name || `Siswa-${user.uid.slice(0, 6)}`,
-    className: studentIdentity.className || 'Belum diatur',
+    alias,
+    className,
     quizTitle: activityName,
     elapsedSeconds,
     status: 'submitted',
@@ -201,7 +292,53 @@ export async function saveTopicQuizAttempt({
     score,
     maxScore,
     percent,
-    submittedAt: new Date().toISOString(),
-    serverReceivedAt: serverTimestamp(),
-  });
+    submittedAt,
+  };
+
+  // 1. Simpan ke cache lokal untuk respon instan
+  saveLocalQuizAttempt(attemptData);
+
+  // 2. Catat aktivitas murid ke profil & feed aktivitas guru
+  try {
+    await saveStudentActivity({
+      uid: effectiveUid,
+      name: alias,
+      email: userEmail,
+      className,
+      institutionId,
+      activity: `Kuis ${moduleId.toUpperCase()} · Nilai ${percent}%`,
+      path: `/kuis/${moduleId}`,
+      progressSummary: `Kuis ${moduleId.toUpperCase()} diselesaikan (${score}/${maxScore})`,
+      progressPercent: percent,
+      lastSeen: submittedAt,
+    });
+  } catch (err) {
+    console.warn('Gagal mencatat aktivitas kuis siswa:', err);
+  }
+
+  // 3. Notifikasi event update untuk tampilan browser yang aktif
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(
+        new CustomEvent('classroom-storage-update', {
+          detail: { type: 'quiz', uid: effectiveUid, attemptId },
+        })
+      );
+    } catch {
+      // Abaikan jika custom event gagal di lingkungan non-browser
+    }
+  }
+
+  // 4. Simpan ke Firestore
+  if (db && isFirebaseConfigured) {
+    const attemptRef = doc(db, 'quiz_attempts', attemptId);
+    await setDoc(
+      attemptRef,
+      {
+        ...attemptData,
+        serverReceivedAt: serverTimestamp(),
+      },
+      { merge: true },
+    );
+  }
 }
