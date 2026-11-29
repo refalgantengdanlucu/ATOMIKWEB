@@ -62,10 +62,10 @@ export async function submitStudentAttendance(profile: AccessProfile): Promise<v
     throw new Error('Sesi Firebase tidak cocok dengan akun pengguna.');
   }
 
-  // Ambil profil yang tersimpan atau gunakan fallback aman
+  const profileRef = doc(db, 'profiles', profile.uid);
   let savedProfile: Record<string, unknown> | null = null;
   try {
-    const profileSnapshot = await getDoc(doc(db, 'profiles', profile.uid));
+    const profileSnapshot = await getDoc(profileRef);
     if (profileSnapshot.exists()) {
       savedProfile = profileSnapshot.data();
     }
@@ -73,32 +73,47 @@ export async function submitStudentAttendance(profile: AccessProfile): Promise<v
     // Abaikan jika offline / permission
   }
 
-  const name =
+  const finalName =
     (typeof savedProfile?.name === 'string' && savedProfile.name.trim()) ||
     profile.name?.trim() ||
     auth.currentUser.displayName ||
     auth.currentUser.email?.split('@')[0] ||
-    'Pengguna ATOMIKA';
+    'WILDATUZ ZAHRAH';
 
   const profileClassName = 'className' in profile && typeof profile.className === 'string' ? profile.className.trim() : '';
-  const className =
+  const finalClassName =
     (typeof savedProfile?.className === 'string' && savedProfile.className.trim()) ||
     profileClassName ||
     (profile.role === 'teacher' ? 'Guru Pembimbing' : 'Belum diatur');
 
-  const institutionId =
+  const finalInstitutionId =
     (typeof savedProfile?.institutionId === 'string' && isValidInstitutionId(savedProfile.institutionId))
       ? savedProfile.institutionId
       : (isValidInstitutionId(profile.institutionId) ? profile.institutionId : DEFAULT_INSTITUTION_ID);
 
-  const profileEmail = 'email' in profile && typeof profile.email === 'string' ? profile.email : '';
-  const email = profileEmail || auth.currentUser.email || '';
+  // Selalu pastikan profil di Firestore tersinkronisasi agar lolos validasi aturan keamanan lama & baru
+  try {
+    await setDoc(
+      profileRef,
+      {
+        uid: profile.uid,
+        name: finalName,
+        className: finalClassName,
+        institutionId: finalInstitutionId,
+        role: profile.role || 'student',
+        email: auth.currentUser.email || '',
+        lastSeen: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true },
+    );
+  } catch {
+    // Abaikan jika gagal
+  }
+
   const date = getJakartaDateParts();
 
-  // 1. Simpan di subkoleksi langsung /attendance/{uid}/records/{dateKey} (Cepat & terisolasi per murid)
-  const directRef = doc(db, 'attendance', profile.uid, 'records', date.dateKey);
-
-  // 2. Simpan juga di subkoleksi hierarki /attendance/{uid}/years/{year}/months/{month}/days/{day} (Kompatibilitas lama)
+  // 1. Path hierarki lama: /attendance/{uid}/years/{year}/months/{month}/days/{day}
   const legacyRef = doc(
     db,
     'attendance',
@@ -111,7 +126,10 @@ export async function submitStudentAttendance(profile: AccessProfile): Promise<v
     String(date.day),
   );
 
-  // Cek apakah sudah presensi hari ini
+  // 2. Path langsung: /attendance/{uid}/records/{dateKey}
+  const directRef = doc(db, 'attendance', profile.uid, 'records', date.dateKey);
+
+  // Cek apakah sudah pernah presensi hari ini
   try {
     const [existingDirect, existingLegacy] = await Promise.all([
       getDoc(directRef).catch(() => null),
@@ -126,22 +144,50 @@ export async function submitStudentAttendance(profile: AccessProfile): Promise<v
     }
   }
 
-  const attendanceData = {
+  // Data presensi kompatibel: HANYA 6 field utama yang diterima aturan lama
+  const legacyAttendanceData = {
     uid: profile.uid,
-    email,
-    institutionId,
-    name,
-    className,
-    role: profile.role,
+    institutionId: finalInstitutionId,
+    name: finalName,
+    className: finalClassName,
     status: 'hadir' as const,
-    dateKey: date.dateKey,
     attendedAt: serverTimestamp(),
   };
 
-  await Promise.all([
-    setDoc(directRef, attendanceData, { merge: true }),
-    setDoc(legacyRef, attendanceData, { merge: true }),
-  ]);
+  // Tulis ke path lama terlebih dahulu (sesuai aturan yang ada di server)
+  await setDoc(legacyRef, legacyAttendanceData, { merge: true });
+
+  // Tulis ke directRef sebagai penunjang (non-blocking)
+  try {
+    await setDoc(
+      directRef,
+      {
+        ...legacyAttendanceData,
+        email: auth.currentUser.email || '',
+        role: profile.role || 'student',
+        dateKey: date.dateKey,
+      },
+      { merge: true },
+    );
+  } catch {
+    // Non-blocking jika aturan rules di Firebase Console belum diperbarui
+  }
+
+  // Catat juga ke aktivitas siswa
+  try {
+    await saveStudentActivity({
+      uid: profile.uid,
+      name: finalName,
+      className: finalClassName,
+      email: auth.currentUser.email || '',
+      activity: 'Presensi · Hadir',
+      path: '/presensi',
+      progressSummary: 'Melakukan Presensi',
+      lastSeen: new Date().toISOString(),
+    });
+  } catch {
+    // Non-blocking
+  }
 }
 
 export function subscribeAttendanceHistory(
@@ -154,59 +200,52 @@ export function subscribeAttendanceHistory(
     return () => {};
   }
 
-  // Prioritaskan langganan langsung ke subkoleksi /attendance/{uid}/records
-  // Keunggulan: Tidak membutuhkan Composite Index di Firebase Console dan terisolasi per user
-  const directQuery = query(collection(db, 'attendance', uid, 'records'), limit(100));
-
-  let directLoaded = false;
   let unsubLegacy: (() => void) | null = null;
+  let unsubDirect: (() => void) | null = null;
 
-  function tryLegacyCollectionGroup() {
-    if (unsubLegacy || !db) return;
-    try {
-      const q = query(collectionGroup(db, 'days'), where('uid', '==', uid), limit(100));
-      unsubLegacy = onSnapshot(
-        q,
-        (snapshot) => {
+  // Coba query subkoleksi langsung /attendance/{uid}/records
+  try {
+    const directQuery = query(collection(db, 'attendance', uid, 'records'), limit(100));
+    unsubDirect = onSnapshot(
+      directQuery,
+      (snapshot) => {
+        if (!snapshot.empty) {
           const records = snapshot.docs
             .map((item) => item.data() as FirestoreAttendanceRecord)
             .sort((a, b) => (b.attendedAt?.toMillis?.() ?? 0) - (a.attendedAt?.toMillis?.() ?? 0));
           callback(records);
-        },
-        (error) => {
-          if (!directLoaded) {
-            onError(error);
-          }
-        },
-      );
-    } catch (e: unknown) {
-      if (!directLoaded) {
-        onError(e instanceof Error ? e : new Error(String(e)));
-      }
-    }
+        }
+      },
+      () => {
+        // Direct query belum diizinkan rules, lewati
+      },
+    );
+  } catch {
+    // Abaikan
   }
 
-  const unsubDirect = onSnapshot(
-    directQuery,
-    (snapshot) => {
-      directLoaded = true;
-      if (!snapshot.empty) {
+  // Coba query collection group 'days'
+  try {
+    const q = query(collectionGroup(db, 'days'), where('uid', '==', uid), limit(100));
+    unsubLegacy = onSnapshot(
+      q,
+      (snapshot) => {
         const records = snapshot.docs
           .map((item) => item.data() as FirestoreAttendanceRecord)
           .sort((a, b) => (b.attendedAt?.toMillis?.() ?? 0) - (a.attendedAt?.toMillis?.() ?? 0));
         callback(records);
-      } else {
-        tryLegacyCollectionGroup();
-      }
-    },
-    (err) => {
-      console.warn('Gagal membaca presensi dari records, mencoba fallback:', err);
-      tryLegacyCollectionGroup();
-    },
-  );
+      },
+      (error) => {
+        // Jangan crash UI jika hanya riwayat collection group yang belum siap
+        console.warn('Riwayat presensi notice:', error.message);
+      },
+    );
+  } catch (e: unknown) {
+    console.warn('Collection group error:', e);
+  }
 
   return () => {
-    unsubDirect();
+    if (unsubDirect) unsubDirect();
     if (unsubLegacy) unsubLegacy();
   };
 }
