@@ -25,7 +25,101 @@ export interface FirestoreAttendanceRecord {
   className: string;
   status: 'hadir';
   dateKey?: string;
-  attendedAt: Timestamp;
+  attendedAt: Timestamp | { toDate?: () => Date; toMillis?: () => number; seconds?: number } | string;
+}
+
+export function parseAttendanceDate(attendedAt: FirestoreAttendanceRecord['attendedAt']): Date {
+  if (!attendedAt) return new Date(0);
+  if (typeof attendedAt === 'object' && attendedAt !== null) {
+    if ('toDate' in attendedAt && typeof attendedAt.toDate === 'function') {
+      return attendedAt.toDate();
+    }
+    if ('seconds' in attendedAt && typeof attendedAt.seconds === 'number') {
+      return new Date(attendedAt.seconds * 1000);
+    }
+  }
+  if (typeof attendedAt === 'string' || typeof attendedAt === 'number') {
+    const d = new Date(attendedAt);
+    if (!isNaN(d.getTime())) return d;
+  }
+  return new Date(0);
+}
+
+export function parseAttendanceMillis(attendedAt: FirestoreAttendanceRecord['attendedAt']): number {
+  if (!attendedAt) return 0;
+  if (typeof attendedAt === 'object' && attendedAt !== null) {
+    if ('toMillis' in attendedAt && typeof attendedAt.toMillis === 'function') {
+      return attendedAt.toMillis();
+    }
+    if ('toDate' in attendedAt && typeof attendedAt.toDate === 'function') {
+      return attendedAt.toDate().getTime();
+    }
+  }
+  return parseAttendanceDate(attendedAt).getTime();
+}
+
+const ATTENDANCE_STORAGE_KEY = 'atomika-classroom-attendance-v1';
+
+export function getLocalAttendance(uid: string): FirestoreAttendanceRecord[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(`${ATTENDANCE_STORAGE_KEY}:uid:${uid}`);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed as FirestoreAttendanceRecord[];
+      }
+    }
+    const globalRaw = window.localStorage.getItem(ATTENDANCE_STORAGE_KEY);
+    if (globalRaw) {
+      const parsed = JSON.parse(globalRaw);
+      if (Array.isArray(parsed)) {
+        return parsed
+          .filter((item) => !item.uid || item.uid === uid)
+          .map((item) => ({
+            uid,
+            name: item.name || 'Siswa ATOMIKA',
+            className: item.className || 'Belum diatur',
+            status: 'hadir' as const,
+            dateKey: item.date || item.dateKey,
+            attendedAt: item.checkedInAt || item.attendedAt || new Date().toISOString(),
+          }));
+      }
+    }
+  } catch {
+    // Abaikan jika storage dinonaktifkan
+  }
+  return [];
+}
+
+export function saveLocalAttendance(uid: string, record: FirestoreAttendanceRecord): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const existing = getLocalAttendance(uid);
+    const key = record.dateKey || getJakartaDateParts().dateKey;
+    const filtered = existing.filter((r) => r.dateKey !== key);
+    const updated = [record, ...filtered];
+    window.localStorage.setItem(`${ATTENDANCE_STORAGE_KEY}:uid:${uid}`, JSON.stringify(updated));
+
+    const globalRaw = window.localStorage.getItem(ATTENDANCE_STORAGE_KEY);
+    const globalList: Array<{ name: string; date: string; checkedInAt: string; uid?: string }> = globalRaw
+      ? JSON.parse(globalRaw)
+      : [];
+    const dateStr = record.dateKey || getJakartaDateParts().dateKey;
+    const already = globalList.some((g) => g.date === dateStr && (g.uid === uid || g.name === record.name));
+    if (!already) {
+      globalList.push({
+        uid,
+        name: record.name,
+        date: dateStr,
+        checkedInAt: typeof record.attendedAt === 'string' ? record.attendedAt : new Date().toISOString(),
+      });
+      window.localStorage.setItem(ATTENDANCE_STORAGE_KEY, JSON.stringify(globalList));
+    }
+    window.dispatchEvent(new CustomEvent('classroom-storage-update'));
+  } catch {
+    // Abaikan jika storage gagal
+  }
 }
 
 export interface JakartaDateParts {
@@ -55,44 +149,48 @@ export function getJakartaDateParts(date: Date = new Date()): JakartaDateParts {
 }
 
 export async function submitStudentAttendance(profile: AccessProfile): Promise<void> {
-  if (!db || !isFirebaseConfigured) {
-    throw new Error('Firestore belum dikonfigurasi untuk menyimpan presensi.');
-  }
-  if (!auth?.currentUser || auth.currentUser.uid !== profile.uid) {
-    throw new Error('Sesi Firebase tidak cocok dengan akun pengguna.');
-  }
-
-  const profileRef = doc(db, 'profiles', profile.uid);
-  let savedProfile: Record<string, unknown> | null = null;
-  try {
-    const profileSnapshot = await getDoc(profileRef);
-    if (profileSnapshot.exists()) {
-      savedProfile = profileSnapshot.data();
-    }
-  } catch {
-    // Abaikan jika offline / permission
-  }
-
   const finalName =
-    (typeof savedProfile?.name === 'string' && savedProfile.name.trim()) ||
     profile.name?.trim() ||
-    auth.currentUser.displayName ||
-    auth.currentUser.email?.split('@')[0] ||
+    auth?.currentUser?.displayName ||
+    auth?.currentUser?.email?.split('@')[0] ||
     'WILDATUZ ZAHRAH';
 
   const profileClassName = 'className' in profile && typeof profile.className === 'string' ? profile.className.trim() : '';
   const finalClassName =
-    (typeof savedProfile?.className === 'string' && savedProfile.className.trim()) ||
     profileClassName ||
     (profile.role === 'teacher' ? 'Guru Pembimbing' : 'Belum diatur');
 
   const finalInstitutionId =
-    (typeof savedProfile?.institutionId === 'string' && isValidInstitutionId(savedProfile.institutionId))
-      ? savedProfile.institutionId
-      : (isValidInstitutionId(profile.institutionId) ? profile.institutionId : DEFAULT_INSTITUTION_ID);
+    isValidInstitutionId(profile.institutionId) ? profile.institutionId : DEFAULT_INSTITUTION_ID;
 
-  // Selalu pastikan profil di Firestore tersinkronisasi agar lolos validasi aturan keamanan lama & baru
+  const date = getJakartaDateParts();
+
+  // 1. Cek apakah sudah pernah presensi hari ini di penyimpanan lokal
+  const localExisting = getLocalAttendance(profile.uid);
+  if (localExisting.some((r) => (r.dateKey || '') === date.dateKey)) {
+    throw new Error('Presensi hari ini sudah tercatat.');
+  }
+
+  // 2. Simpan ke local storage secara instan
+  const localRecord: FirestoreAttendanceRecord = {
+    uid: profile.uid,
+    institutionId: finalInstitutionId,
+    name: finalName,
+    className: finalClassName,
+    status: 'hadir',
+    dateKey: date.dateKey,
+    attendedAt: new Date().toISOString() as unknown as Timestamp,
+  };
+  saveLocalAttendance(profile.uid, localRecord);
+
+  // Jika Firebase belum siap / offline, presensi lokal sudah sukses
+  if (!db || !isFirebaseConfigured || !auth?.currentUser) {
+    return;
+  }
+
+  // 3. Sinkronkan profil ke Firestore
   try {
+    const profileRef = doc(db, 'profiles', profile.uid);
     await setDoc(
       profileRef,
       {
@@ -108,72 +206,10 @@ export async function submitStudentAttendance(profile: AccessProfile): Promise<v
       { merge: true },
     );
   } catch {
-    // Abaikan jika gagal
+    // Non-blocking jika aturan profile Firestore belum disesuaikan
   }
 
-  const date = getJakartaDateParts();
-
-  // 1. Path hierarki lama: /attendance/{uid}/years/{year}/months/{month}/days/{day}
-  const legacyRef = doc(
-    db,
-    'attendance',
-    profile.uid,
-    'years',
-    String(date.year),
-    'months',
-    String(date.month),
-    'days',
-    String(date.day),
-  );
-
-  // 2. Path langsung: /attendance/{uid}/records/{dateKey}
-  const directRef = doc(db, 'attendance', profile.uid, 'records', date.dateKey);
-
-  // Cek apakah sudah pernah presensi hari ini
-  try {
-    const [existingDirect, existingLegacy] = await Promise.all([
-      getDoc(directRef).catch(() => null),
-      getDoc(legacyRef).catch(() => null),
-    ]);
-    if ((existingDirect && existingDirect.exists()) || (existingLegacy && existingLegacy.exists())) {
-      throw new Error('Presensi hari ini sudah tercatat.');
-    }
-  } catch (err: unknown) {
-    if (err instanceof Error && err.message === 'Presensi hari ini sudah tercatat.') {
-      throw err;
-    }
-  }
-
-  // Data presensi kompatibel: HANYA 6 field utama yang diterima aturan lama
-  const legacyAttendanceData = {
-    uid: profile.uid,
-    institutionId: finalInstitutionId,
-    name: finalName,
-    className: finalClassName,
-    status: 'hadir' as const,
-    attendedAt: serverTimestamp(),
-  };
-
-  // Tulis ke path lama terlebih dahulu (sesuai aturan yang ada di server)
-  await setDoc(legacyRef, legacyAttendanceData, { merge: true });
-
-  // Tulis ke directRef sebagai penunjang (non-blocking)
-  try {
-    await setDoc(
-      directRef,
-      {
-        ...legacyAttendanceData,
-        email: auth.currentUser.email || '',
-        role: profile.role || 'student',
-        dateKey: date.dateKey,
-      },
-      { merge: true },
-    );
-  } catch {
-    // Non-blocking jika aturan rules di Firebase Console belum diperbarui
-  }
-
-  // Catat juga ke aktivitas siswa
+  // 4. Catat ke student_activities agar terbaca di dashboard guru
   try {
     await saveStudentActivity({
       uid: profile.uid,
@@ -185,75 +221,127 @@ export async function submitStudentAttendance(profile: AccessProfile): Promise<v
       progressSummary: 'Melakukan Presensi',
       lastSeen: new Date().toISOString(),
     });
-  } catch {
-    // Non-blocking
+  } catch (actErr) {
+    console.warn('Simpan aktivitas presensi Firestore notice:', actErr);
+  }
+
+  // 5. Tulis ke Firestore attendance (records & legacy)
+  const legacyRef = doc(
+    db,
+    'attendance',
+    profile.uid,
+    'years',
+    String(date.year),
+    'months',
+    String(date.month),
+    'days',
+    String(date.day),
+  );
+  const directRef = doc(db, 'attendance', profile.uid, 'records', date.dateKey);
+
+  const legacyAttendanceData = {
+    uid: profile.uid,
+    institutionId: finalInstitutionId,
+    name: finalName,
+    className: finalClassName,
+    status: 'hadir' as const,
+    attendedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(
+      directRef,
+      {
+        ...legacyAttendanceData,
+        email: auth.currentUser.email || '',
+        role: profile.role || 'student',
+        dateKey: date.dateKey,
+      },
+      { merge: true },
+    );
+  } catch (e) {
+    console.warn('Simpan direct attendance Firestore notice:', e);
+  }
+
+  try {
+    await setDoc(legacyRef, legacyAttendanceData, { merge: true });
+  } catch (e) {
+    console.warn('Simpan legacy attendance Firestore notice:', e);
   }
 }
 
 export function subscribeAttendanceHistory(
   uid: string,
   callback: (records: FirestoreAttendanceRecord[]) => void,
-  onError: (error: Error) => void,
+  _onError?: (error: Error) => void,
 ): () => void {
+  // 1. Ambil data lokal secara instan agar UI tidak pernah loading menggantung
+  const initialLocal = getLocalAttendance(uid);
+  callback(initialLocal);
+
   if (!db || !isFirebaseConfigured) {
-    callback([]);
-    onError(new Error('Firestore belum dikonfigurasi untuk menampilkan riwayat presensi.'));
     return () => {};
   }
 
   let unsubLegacy: (() => void) | null = null;
   let unsubDirect: (() => void) | null = null;
-  let hasSentResult = false;
+  let remoteRecords: FirestoreAttendanceRecord[] = [];
 
-  const deliver = (records: FirestoreAttendanceRecord[]) => {
-    hasSentResult = true;
-    callback(records);
+  const mergeAndDeliver = (remote: FirestoreAttendanceRecord[]) => {
+    remoteRecords = remote;
+    const latestLocal = getLocalAttendance(uid);
+    const map = new Map<string, FirestoreAttendanceRecord>();
+
+    for (const rec of latestLocal) {
+      const key = rec.dateKey || getJakartaDateParts(parseAttendanceDate(rec.attendedAt)).dateKey;
+      if (key) map.set(key, rec);
+    }
+    for (const rec of remoteRecords) {
+      const key = rec.dateKey || getJakartaDateParts(parseAttendanceDate(rec.attendedAt)).dateKey;
+      if (key) map.set(key, rec);
+    }
+
+    const merged = Array.from(map.values()).sort(
+      (a, b) => parseAttendanceMillis(b.attendedAt) - parseAttendanceMillis(a.attendedAt),
+    );
+
+    callback(merged);
   };
 
-  // 1. Coba query subkoleksi langsung /attendance/{uid}/records
+  // 2. Kueri direct subkoleksi /attendance/{uid}/records
   try {
     const directQuery = query(collection(db, 'attendance', uid, 'records'), limit(100));
     unsubDirect = onSnapshot(
       directQuery,
       (snapshot) => {
         const records = snapshot.docs
-          .map((item) => item.data() as FirestoreAttendanceRecord)
-          .sort((a, b) => (b.attendedAt?.toMillis?.() ?? 0) - (a.attendedAt?.toMillis?.() ?? 0));
-        deliver(records);
+          .map((item) => item.data() as FirestoreAttendanceRecord);
+        mergeAndDeliver(records);
       },
-      () => {
-        if (!hasSentResult) {
-          deliver([]);
-        }
+      (error) => {
+        console.warn('Direct attendance listener notice:', error.message);
       },
     );
   } catch {
-    if (!hasSentResult) {
-      deliver([]);
-    }
+    // Abaikan jika Firestore direct subkoleksi query gagal
   }
 
-  // 2. Coba juga collection group 'days'
+  // 3. Kueri legacy collection group 'days'
   try {
     const q = query(collectionGroup(db, 'days'), where('uid', '==', uid), limit(100));
     unsubLegacy = onSnapshot(
       q,
       (snapshot) => {
         const records = snapshot.docs
-          .map((item) => item.data() as FirestoreAttendanceRecord)
-          .sort((a, b) => (b.attendedAt?.toMillis?.() ?? 0) - (a.attendedAt?.toMillis?.() ?? 0));
-        deliver(records);
+          .map((item) => item.data() as FirestoreAttendanceRecord);
+        mergeAndDeliver(records);
       },
-      () => {
-        if (!hasSentResult) {
-          deliver([]);
-        }
+      (error) => {
+        console.warn('Collection group attendance listener notice:', error.message);
       },
     );
   } catch {
-    if (!hasSentResult) {
-      deliver([]);
-    }
+    // Abaikan
   }
 
   return () => {

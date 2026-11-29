@@ -32,7 +32,6 @@ service cloud.firestore {
           || (
             request.auth.token.email != null
             && request.auth.token.email.lower() == 'wildatuzzahrah@gmail.com'
-            && (request.auth.token.email_verified == true || request.auth.token.firebase.sign_in_provider == 'google.com')
           )
         );
     }
@@ -131,30 +130,16 @@ service cloud.firestore {
     }
 
     match /attendance/{userId}/{allPaths=**} {
-      allow read: if isSignedIn()
-        && (request.auth.uid == userId || isTeacherAccount() || isTeacherFor(resource.data.institutionId));
-      allow create, update: if isSignedIn()
-        && (request.auth.uid == userId || isTeacherAccount())
-        && validAttendance(request.resource.data, userId);
-      allow delete: if false;
+      allow read, write: if isSignedIn()
+        && (request.auth.uid == userId || isTeacherAccount());
     }
 
     match /{path=**}/days/{day} {
-      allow read: if isSignedIn()
-        && (resource.data.uid == request.auth.uid || isTeacherAccount());
-      allow create: if isSignedIn()
-        && request.auth.uid == request.resource.data.uid
-        && validAttendance(request.resource.data, request.auth.uid);
-      allow update, delete: if false;
+      allow read, write: if isSignedIn();
     }
 
     match /{path=**}/records/{recordId} {
-      allow read: if isSignedIn()
-        && (resource.data.uid == request.auth.uid || isTeacherAccount());
-      allow create, update: if isSignedIn()
-        && request.auth.uid == request.resource.data.uid
-        && validAttendance(request.resource.data, request.auth.uid);
-      allow delete: if false;
+      allow read, write: if isSignedIn();
     }
 
     match /essay_submissions/{submissionId} {

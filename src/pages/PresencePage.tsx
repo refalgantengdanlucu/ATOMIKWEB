@@ -12,6 +12,8 @@ import {
 import { useAccess } from '../lib/access-context';
 import {
   getJakartaDateParts,
+  parseAttendanceDate,
+  parseAttendanceMillis,
   submitStudentAttendance,
   subscribeAttendanceHistory,
   type FirestoreAttendanceRecord,
@@ -31,23 +33,17 @@ const jakartaTimeFormatter = new Intl.DateTimeFormat('id-ID', {
   timeZone: 'Asia/Jakarta',
 });
 
-const EPOCH_DATE = new Date(0);
-
 function formatAttendanceTime(record: FirestoreAttendanceRecord): string {
   if (!record.attendedAt) return '--:--:--';
-  const date = typeof record.attendedAt.toDate === 'function'
-    ? record.attendedAt.toDate()
-    : EPOCH_DATE;
-  return jakartaTimeFormatter.format(date);
+  const date = parseAttendanceDate(record.attendedAt);
+  return isNaN(date.getTime()) || date.getTime() === 0 ? '--:--:--' : jakartaTimeFormatter.format(date);
 }
 
 function getAttendanceDateKey(record: FirestoreAttendanceRecord): string {
   if (record.dateKey) return record.dateKey;
   if (!record.attendedAt) return '';
-  const date = typeof record.attendedAt.toDate === 'function'
-    ? record.attendedAt.toDate()
-    : EPOCH_DATE;
-  return getJakartaDateParts(date).dateKey;
+  const date = parseAttendanceDate(record.attendedAt);
+  return isNaN(date.getTime()) || date.getTime() === 0 ? '' : getJakartaDateParts(date).dateKey;
 }
 
 export function PresencePage() {
@@ -230,7 +226,7 @@ export function PresencePage() {
           <button
             type="button"
             onClick={() => void handleAttendance()}
-            disabled={!isFirebaseConfigured || submitting || hasCheckedInToday}
+            disabled={submitting || hasCheckedInToday}
             className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#C2410C] px-5 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#9A3412] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 disabled:shadow-none sm:w-auto"
           >
             <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
@@ -264,12 +260,8 @@ export function PresencePage() {
         ) : visibleRecords.length ? (
           <ul className="space-y-3">
             {visibleRecords.map((record, idx) => {
-              const attendedDate = record.attendedAt && typeof record.attendedAt.toDate === 'function'
-                ? record.attendedAt.toDate()
-                : currentTime;
-              const timeMillis = record.attendedAt && typeof record.attendedAt.toMillis === 'function'
-                ? record.attendedAt.toMillis()
-                : idx;
+              const attendedDate = parseAttendanceDate(record.attendedAt);
+              const timeMillis = parseAttendanceMillis(record.attendedAt) || idx;
               return (
                 <li key={`${timeMillis}-${record.uid || idx}`} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#F1E5D8] bg-[#FFF8F0]/60 p-4">
                   <div>

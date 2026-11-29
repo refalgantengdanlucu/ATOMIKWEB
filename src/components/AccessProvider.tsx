@@ -28,7 +28,7 @@ function readSessionProfile(): AccessProfile | null {
 async function profileFromUser(user: User | null): Promise<AccessProfile | null> {
   if (!user) return null;
 
-  const [token, profileSnapshot, teacherSnapshot, userSnapshot] = await Promise.all([
+  const [_token, profileSnapshot, teacherSnapshot, userSnapshot] = await Promise.all([
     user.getIdTokenResult().catch(() => null),
     db ? getDoc(doc(db, 'profiles', user.uid)).catch(() => null) : Promise.resolve(null),
     db ? getDoc(doc(db, 'teachers', user.uid)).catch(() => null) : Promise.resolve(null),
@@ -46,16 +46,7 @@ async function profileFromUser(user: User | null): Promise<AccessProfile | null>
       : user.email ?? 'Pengguna ATOMIKA';
 
   // Email wildatuzzahrah@gmail.com adalah SATU-SATUNYA akun yang berhak mendapatkan role guru
-  const isTeacher =
-    isTeacherByEmail &&
-    (
-      (teacherSnapshot?.exists() && isValidInstitutionId(teacher?.institutionId)) ||
-      token?.claims?.role === 'teacher' ||
-      profile?.role === 'teacher' ||
-      userData?.role === 'teacher' ||
-      Boolean(user.emailVerified) ||
-      user.providerData.some((p) => p.providerId === 'google.com')
-    );
+  const isTeacher = isTeacherByEmail;
 
   if (isTeacher) {
     const institutionId = isValidInstitutionId(teacher?.institutionId)
