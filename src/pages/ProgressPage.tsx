@@ -263,7 +263,7 @@ export function ProgressPage() {
               </p>
             </div>
             <Link
-              to="/materi/essay"
+              to="/kuis/essay"
               className="mt-4 inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-[#F1E5D8] bg-[#FFF8F0] px-4 text-xs font-semibold text-[#C2410C] hover:bg-[#FFEDD5] transition-colors"
             >
               <span>Kerjakan Soal Essay</span>

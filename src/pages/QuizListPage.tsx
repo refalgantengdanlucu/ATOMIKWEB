@@ -94,6 +94,30 @@ export function QuizListPage() {
           );
         })}
       </div>
+
+      <section
+        aria-labelledby="essay-quiz-title"
+        className="flex flex-col items-start justify-between gap-5 rounded-2xl border border-[#F97316]/30 bg-gradient-to-r from-[#FFF8F0] to-[#FFEDD5]/60 p-6 shadow-sm sm:flex-row sm:items-center"
+      >
+        <div>
+          <span className="inline-flex items-center rounded-full bg-[#FFEDD5] px-3 py-1 text-xs font-bold text-[#C2410C]">
+            Latihan Esai
+          </span>
+          <h2 id="essay-quiz-title" className="mt-2 text-lg font-bold text-[#172033]">
+            Latihan Soal Essay Struktur Atom
+          </h2>
+          <p className="mt-1 max-w-2xl text-sm text-[#475569]">
+            Jawaban akan ditinjau dan dinilai secara manual oleh guru. Tidak ada nilai otomatis.
+          </p>
+        </div>
+        <Link
+          to="/kuis/essay"
+          className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#C2410C] px-5 py-2.5 text-sm font-bold text-white shadow-xs transition-colors hover:bg-[#9A3412]"
+        >
+          <span>Buka Latihan Esai</span>
+          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+        </Link>
+      </section>
     </div>
   );
 }

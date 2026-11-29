@@ -29,6 +29,9 @@ export function EssayExercisePage() {
 
   const uid = profile?.uid || 'anonymous';
   const currentQuestion = ESSAY_QUESTIONS[selectedQuestionIndex];
+  const currentSubmission = currentQuestion
+    ? savedSubmissions[currentQuestion.id]
+    : undefined;
 
   // Muat jawaban yang tersimpan saat pertama kali dibuka
   useEffect(() => {
@@ -121,10 +124,10 @@ export function EssayExercisePage() {
       {/* Header Halaman */}
       <div>
         <Link
-          to="/materi"
+          to="/kuis"
           className="inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-[#C2410C] hover:underline"
         >
-          <ArrowLeft className="h-4 w-4" /> Kembali ke Buku Materi
+          <ArrowLeft className="h-4 w-4" /> Kembali ke Menu Kuis
         </Link>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -223,10 +226,12 @@ export function EssayExercisePage() {
               </h2>
             </div>
             <div>
-              {savedSubmissions[currentQuestion.id]?.answer?.trim() ? (
+              {currentSubmission?.answer?.trim() ? (
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-800">
                   <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                  Sudah dijawab
+                  {typeof currentSubmission.teacherScore === 'number'
+                    ? 'Sudah dinilai guru'
+                    : 'Menunggu penilaian guru'}
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-900">

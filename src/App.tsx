@@ -66,13 +66,14 @@ function ProtectedApp() {
       <Layout>
         <Routes>
           <Route path="/materi" element={<MateriPage />} />
-          <Route path="/materi/essay" element={<EssayExercisePage />} />
+          <Route path="/materi/essay" element={<Navigate to="/kuis/essay" replace />} />
           <Route path="/materi/:topicId" element={<MateriDetailPage />} />
           <Route path="/laboratorium" element={<Navigate to="/laboratorium/partikel" replace />} />
           <Route path="/laboratorium/:mode" element={<LaboratoriumPage />} />
           <Route path="/lab" element={<Navigate to="/laboratorium/partikel" replace />} />
           <Route path="/lab/:mode" element={<LaboratoriumPage />} />
           <Route path="/kuis" element={<QuizListPage />} />
+          <Route path="/kuis/essay" element={<EssayExercisePage />} />
           <Route path="/kuis/:topicId" element={<QuizSessionPage />} />
           <Route path="/progres" element={<LoginRequiredGate><ProgressPage /></LoginRequiredGate>} />
           <Route path="/presensi" element={<LoginRequiredGate><PresencePage /></LoginRequiredGate>} />
