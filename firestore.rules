@@ -129,6 +129,10 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    match /attendance_records/{recordId} {
+      allow read, write: if isSignedIn();
+    }
+
     match /attendance/{userId}/{allPaths=**} {
       allow read, write: if isSignedIn()
         && (request.auth.uid == userId || isTeacherAccount());

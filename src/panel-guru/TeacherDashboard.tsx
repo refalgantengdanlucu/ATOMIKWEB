@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   BarChart3,
   BookOpen,
+  CalendarCheck,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -26,8 +27,12 @@ import {
   type TeacherQuizAttempt,
 } from './quizAttempts';
 import {
+  getJakartaDateParts,
+  parseAttendanceDate,
+  subscribeAllAttendances,
   subscribeStudentActivities,
   subscribeStudentProfiles,
+  type GlobalAttendanceRecord,
   type StudentProfileRecord,
 } from '../lib/firebase-db';
 import {
@@ -42,6 +47,7 @@ import { QUIZ_QUESTIONS } from '../data/quizQuestions';
 import { ESSAY_QUESTIONS } from '../data/essayQuestions';
 import { TeacherCurriculumQuizRecap } from '../components/classroom/TeacherCurriculumQuizRecap';
 import { TeacherEssayRecap } from '../components/classroom/TeacherEssayRecap';
+import { TeacherAttendanceRecap } from '../components/classroom/TeacherAttendanceRecap';
 import { SkeletonBlock } from '../components/Skeleton';
 
 const EMPTY_FEED: AttemptFeed = {
@@ -49,6 +55,11 @@ const EMPTY_FEED: AttemptFeed = {
   attempts: [],
   updatedAt: null,
 };
+
+const jakartaDateFormatter = new Intl.DateTimeFormat('id-ID', {
+  dateStyle: 'full',
+  timeZone: 'Asia/Jakarta',
+});
 
 function formatServerTime(date: Date | null) {
   if (!date) return 'Waktu server tidak direkam';
@@ -106,6 +117,8 @@ interface StudentAggregate {
   progressPercent: number;
   visitedSectionIds: string[];
   isActive: boolean;
+  todayAttendance?: GlobalAttendanceRecord;
+  attendances: GlobalAttendanceRecord[];
   quizzes: {
     t1?: TeacherQuizAttempt;
     t2?: TeacherQuizAttempt;
@@ -120,13 +133,14 @@ interface StudentAggregate {
 
 export function TeacherDashboard({ institutionId }: { institutionId: string }) {
   const [nowTime] = useState(() => Date.now());
-  const [activeTab, setActiveTab] = useState<'roster' | 'quiz_recap' | 'essay_recap' | 'attempts'>('roster');
+  const [activeTab, setActiveTab] = useState<'roster' | 'attendance_recap' | 'quiz_recap' | 'essay_recap' | 'attempts'>('roster');
 
-  // Stream data realtime dari Firestore
+  // Stream data realtime dari Firestore & local cache
   const [feed, setFeed] = useState<AttemptFeed>(EMPTY_FEED);
   const [profiles, setProfiles] = useState<StudentProfileRecord[]>([]);
   const [activities, setActivities] = useState<StudentActivity[]>([]);
   const [essaySubmissions, setEssaySubmissions] = useState<EssaySubmission[]>([]);
+  const [attendances, setAttendances] = useState<GlobalAttendanceRecord[]>([]);
 
   // Filter & Search di Daftar Murid
   const [searchQuery, setSearchQuery] = useState('');
@@ -148,12 +162,14 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
     const unsubProfiles = subscribeStudentProfiles(setProfiles);
     const unsubActivities = subscribeStudentActivities(setActivities, institutionId);
     const unsubEssays = subscribeAllEssaySubmissions(setEssaySubmissions, institutionId);
+    const unsubAttendance = subscribeAllAttendances(setAttendances, institutionId);
 
     return () => {
       unsubAttempts();
       unsubProfiles();
       unsubActivities();
       unsubEssays();
+      unsubAttendance();
     };
   }, [institutionId]);
 
@@ -175,6 +191,7 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
         progressPercent: p.progressPercent ?? 0,
         visitedSectionIds: [],
         isActive: false,
+        attendances: [],
         quizzes: { all: [] },
         quizzesCompletedCount: 0,
         averageQuizScore: null,
@@ -200,6 +217,7 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
           progressPercent: act.progressPercent ?? 0,
           visitedSectionIds: act.visitedSectionIds || [],
           isActive: false,
+          attendances: [],
           quizzes: { all: [] },
           quizzesCompletedCount: 0,
           averageQuizScore: null,
@@ -242,6 +260,7 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
           progressPercent: 0,
           visitedSectionIds: [],
           isActive: false,
+          attendances: [],
           quizzes: { all: [] },
           quizzesCompletedCount: 0,
           averageQuizScore: null,
@@ -286,6 +305,7 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
           progressPercent: 0,
           visitedSectionIds: [],
           isActive: false,
+          attendances: [],
           quizzes: { all: [] },
           quizzesCompletedCount: 0,
           averageQuizScore: null,
@@ -303,6 +323,33 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
       }
 
       student.essaySubmissions[sub.questionId] = sub;
+    });
+
+    // 5. Gabungkan data presensi kehadiran
+    const todayDateKey = getJakartaDateParts().dateKey;
+    attendances.forEach((att) => {
+      const key = att.uid;
+      let student = map.get(key);
+      if (!student) {
+        for (const s of map.values()) {
+          if (s.name.trim().toLowerCase() === att.name.trim().toLowerCase()) {
+            student = s;
+            break;
+          }
+        }
+      }
+      if (student) {
+        student.attendances.push(att);
+        if (att.dateKey === todayDateKey && !student.todayAttendance) {
+          student.todayAttendance = att;
+        }
+        if (!student.lastActivity || student.lastActivity === 'Mendaftar ke ATOMIKA') {
+          student.lastActivity = 'Presensi · Hadir';
+        }
+        if (Date.parse(att.checkedInAt) > (Date.parse(student.lastSeen) || 0)) {
+          student.lastSeen = att.checkedInAt;
+        }
+      }
     });
 
     // Hitung ringkasan per siswa
@@ -341,7 +388,7 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
         isActive,
       };
     }).sort((a, b) => (Date.parse(b.lastSeen) || 0) - (Date.parse(a.lastSeen) || 0));
-  }, [profiles, activities, feed.attempts, essaySubmissions, nowTime]);
+  }, [profiles, activities, feed.attempts, essaySubmissions, attendances, nowTime]);
 
   // Statistik Ringkasan Aktivitas (Section 3.A)
   const metrics = useMemo(() => {
@@ -349,6 +396,7 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
     const active = studentRoster.filter((s) => s.isActive).length;
     const completed = studentRoster.filter((s) => s.progressPercent >= 100 && s.quizzesCompletedCount >= 3).length;
     const incomplete = total - completed;
+    const attendedToday = studentRoster.filter((s) => Boolean(s.todayAttendance)).length;
 
     const quizScores = studentRoster
       .map((s) => s.averageQuizScore)
@@ -368,6 +416,7 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
       avgQuiz,
       avgProgress,
       totalEssayAnswers,
+      attendedToday,
     };
   }, [studentRoster]);
 
@@ -474,6 +523,22 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
 
           <button
             type="button"
+            onClick={() => setActiveTab('attendance_recap')}
+            className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all sm:text-sm ${
+              activeTab === 'attendance_recap'
+                ? 'border-b-2 border-[#C2410C] bg-orange-50 text-[#C2410C]'
+                : 'text-[#475569] hover:bg-orange-50/50 hover:text-[#172033]'
+            }`}
+          >
+            <CalendarCheck className="h-4 w-4" />
+            <span>Rekap Presensi</span>
+            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-800">
+              {metrics.attendedToday} Hadir
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab('quiz_recap')}
             className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all sm:text-sm ${
               activeTab === 'quiz_recap'
@@ -521,10 +586,10 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
       {/* ======================================================== */}
       {activeTab === 'roster' && (
         <div className="space-y-6">
-          {/* 3.A. RINGKASAN AKTIVITAS (5 KARTU METRIK) */}
+          {/* 3.A. RINGKASAN AKTIVITAS (6 KARTU METRIK) */}
           <section aria-labelledby="activity-summary-title">
             <h2 id="activity-summary-title" className="sr-only">Ringkasan Aktivitas Murid</h2>
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
               {/* Total Murid */}
               <div className="rounded-2xl border border-[#F1E5D8] bg-white p-4 shadow-2xs sm:p-5">
                 <div className="flex items-center justify-between">
@@ -535,6 +600,18 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
                 </div>
                 <p className="mt-2 text-2xl font-black text-[#172033] sm:text-3xl">{metrics.total}</p>
                 <p className="mt-1 text-xs text-[#64748B]">Akun terdaftar di database</p>
+              </div>
+
+              {/* Hadir Hari Ini */}
+              <div className="rounded-2xl border border-[#F1E5D8] bg-white p-4 shadow-2xs sm:p-5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#64748B]">Hadir Hari Ini</span>
+                  <div className="rounded-xl bg-emerald-100 p-2 text-emerald-700">
+                    <CalendarCheck className="h-4 w-4" />
+                  </div>
+                </div>
+                <p className="mt-2 text-2xl font-black text-emerald-700 sm:text-3xl">{metrics.attendedToday}</p>
+                <p className="mt-1 text-xs text-[#64748B]">Presensi murid hari ini</p>
               </div>
 
               {/* Murid Aktif */}
@@ -574,7 +651,7 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
               </div>
 
               {/* Rata-rata Progres */}
-              <div className="rounded-2xl border border-[#F1E5D8] bg-white p-4 shadow-2xs sm:p-5 col-span-2 sm:col-span-1">
+              <div className="rounded-2xl border border-[#F1E5D8] bg-white p-4 shadow-2xs sm:p-5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-wider text-[#64748B]">Rata-rata Progres</span>
                   <div className="rounded-xl bg-purple-100 p-2 text-purple-700">
@@ -669,6 +746,7 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
                     <tr>
                       <th className="rounded-l-xl px-4 py-3.5">Murid</th>
                       <th className="px-4 py-3.5">Kelas</th>
+                      <th className="px-4 py-3.5">Presensi Hari Ini</th>
                       <th className="px-4 py-3.5">Progres Belajar</th>
                       <th className="px-4 py-3.5">Kuis 1–3</th>
                       <th className="px-4 py-3.5">Latihan Essay</th>
@@ -709,6 +787,36 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
                             <span className="rounded-lg bg-slate-100 px-2 py-1 text-slate-700">
                               {student.className}
                             </span>
+                          </td>
+
+                          {/* Presensi Hari Ini */}
+                          <td className="px-4 py-4">
+                            {student.todayAttendance ? (
+                              <div>
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
+                                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                                  Hadir
+                                </span>
+                                <span className="text-[11px] font-semibold text-emerald-800 block mt-0.5">
+                                  {(() => {
+                                    try {
+                                      const d = parseAttendanceDate(student.todayAttendance.attendedAt || student.todayAttendance.checkedInAt);
+                                      return d.toLocaleTimeString('id-ID', {
+                                        hour: '2-digit',
+                                        minute: '2-digit',
+                                        timeZone: 'Asia/Jakarta',
+                                      }) + ' WIB';
+                                    } catch {
+                                      return 'Tercatat';
+                                    }
+                                  })()}
+                                </span>
+                              </div>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-500">
+                                Belum Presensi
+                              </span>
+                            )}
                           </td>
 
                           {/* Progres Belajar */}
@@ -831,6 +939,20 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
             />
           )}
         </div>
+      )}
+
+      {/* ======================================================== */}
+      {/* TAB: REKAP PRESENSI KELAS                                */}
+      {/* ======================================================== */}
+      {activeTab === 'attendance_recap' && (
+        <section aria-labelledby="attendance-recap-main-title">
+          <h2 id="attendance-recap-main-title" className="sr-only">Rekap Presensi Siswa</h2>
+          <TeacherAttendanceRecap
+            institutionId={institutionId}
+            attendances={attendances}
+            students={studentRoster}
+          />
+        </section>
       )}
 
       {/* ======================================================== */}
@@ -993,7 +1115,7 @@ function StudentDetailModal({
   student: StudentAggregate;
   onClose: () => void;
 }) {
-  const [detailTab, setDetailTab] = useState<'progress' | 'quizzes' | 'essays' | 'other'>('progress');
+  const [detailTab, setDetailTab] = useState<'progress' | 'attendance' | 'quizzes' | 'essays' | 'other'>('progress');
   const [expandedQuiz, setExpandedQuiz] = useState<'t1' | 't2' | 't3' | null>('t1');
 
   // State penilaian essay lokal di dalam modal
@@ -1099,6 +1221,19 @@ function StudentDetailModal({
           >
             <CheckCircle2 className="h-4 w-4" />
             <span>Progres Materi ({student.progressPercent}%)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setDetailTab('attendance')}
+            className={`pb-3 px-3 text-xs sm:text-sm font-bold transition-all border-b-2 flex items-center gap-1.5 ${
+              detailTab === 'attendance'
+                ? 'border-[#C2410C] text-[#C2410C]'
+                : 'border-transparent text-[#64748B] hover:text-[#172033]'
+            }`}
+          >
+            <CalendarCheck className="h-4 w-4" />
+            <span>Presensi ({student.attendances.length}x Hadir)</span>
           </button>
 
           <button
@@ -1234,6 +1369,83 @@ function StudentDetailModal({
                   );
                 })}
               </div>
+            </div>
+          )}
+
+          {/* ======================================================== */}
+          {/* TAB DETAIL: RIWAYAT PRESENSI KEHADIRAN                   */}
+          {/* ======================================================== */}
+          {detailTab === 'attendance' && (
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-[#F1E5D8] bg-[#FFF8F0] p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-bold text-[#172033]">Catatan Kehadiran Siswa</h3>
+                  <p className="text-xs text-[#64748B] mt-0.5">
+                    Riwayat presensi check-in pembelajaran di website ATOMIKA.
+                  </p>
+                </div>
+                <div className="text-right">
+                  <span className="text-xl font-black text-emerald-700">{student.attendances.length} Hari</span>
+                  <span className="block text-xs text-[#64748B]">Tercatat Hadir</span>
+                </div>
+              </div>
+
+              {student.attendances.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-[#CBD5E1] p-8 text-center">
+                  <CalendarCheck className="mx-auto h-10 w-10 text-[#94A3B8]" />
+                  <p className="mt-2 text-sm font-bold text-[#172033]">
+                    Belum ada catatan presensi untuk siswa ini.
+                  </p>
+                  <p className="text-xs text-[#64748B] mt-1">
+                    Siswa belum melakukan presensi di halaman Presensi Pembelajaran.
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto rounded-2xl border border-[#F1E5D8]">
+                  <table className="w-full text-left text-xs sm:text-sm">
+                    <thead className="bg-[#FFF8F0] text-[11px] font-bold uppercase text-[#64748B]">
+                      <tr>
+                        <th className="px-4 py-3">No</th>
+                        <th className="px-4 py-3">Tanggal</th>
+                        <th className="px-4 py-3">Waktu Presensi (WIB)</th>
+                        <th className="px-4 py-3">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#F1E5D8]">
+                      {student.attendances.map((att, idx) => {
+                        let dateStr = att.dateKey;
+                        let timeStr = '—';
+                        try {
+                          const d = parseAttendanceDate(att.attendedAt || att.checkedInAt);
+                          dateStr = jakartaDateFormatter.format(d);
+                          timeStr =
+                            d.toLocaleTimeString('id-ID', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                              second: '2-digit',
+                              timeZone: 'Asia/Jakarta',
+                            }) + ' WIB';
+                        } catch {
+                          // ignore
+                        }
+                        return (
+                          <tr key={att.id || `${att.uid}_${att.dateKey}_${idx}`} className="hover:bg-slate-50">
+                            <td className="px-4 py-3 text-slate-400 font-bold">{idx + 1}</td>
+                            <td className="px-4 py-3 font-semibold text-[#172033]">{dateStr}</td>
+                            <td className="px-4 py-3 font-bold text-emerald-800">{timeStr}</td>
+                            <td className="px-4 py-3">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
+                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                                Hadir
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
 

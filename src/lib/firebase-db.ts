@@ -28,7 +28,7 @@ export interface FirestoreAttendanceRecord {
   attendedAt: Timestamp | { toDate?: () => Date; toMillis?: () => number; seconds?: number } | string;
 }
 
-export function parseAttendanceDate(attendedAt: FirestoreAttendanceRecord['attendedAt']): Date {
+export function parseAttendanceDate(attendedAt?: FirestoreAttendanceRecord['attendedAt'] | null): Date {
   if (!attendedAt) return new Date(0);
   if (typeof attendedAt === 'object' && attendedAt !== null) {
     if ('toDate' in attendedAt && typeof attendedAt.toDate === 'function') {
@@ -45,7 +45,7 @@ export function parseAttendanceDate(attendedAt: FirestoreAttendanceRecord['atten
   return new Date(0);
 }
 
-export function parseAttendanceMillis(attendedAt: FirestoreAttendanceRecord['attendedAt']): number {
+export function parseAttendanceMillis(attendedAt?: FirestoreAttendanceRecord['attendedAt'] | null): number {
   if (!attendedAt) return 0;
   if (typeof attendedAt === 'object' && attendedAt !== null) {
     if ('toMillis' in attendedAt && typeof attendedAt.toMillis === 'function') {
@@ -268,6 +268,201 @@ export async function submitStudentAttendance(profile: AccessProfile): Promise<v
   } catch (e) {
     console.warn('Simpan legacy attendance Firestore notice:', e);
   }
+
+  // 6. Tulis ke koleksi top-level attendance_records agar otomatis terbaca di Dashboard Guru
+  const flatRecordDoc = doc(db, 'attendance_records', `${profile.uid}_${date.dateKey}`);
+  try {
+    await setDoc(
+      flatRecordDoc,
+      {
+        id: `${profile.uid}_${date.dateKey}`,
+        uid: profile.uid,
+        institutionId: finalInstitutionId,
+        name: finalName,
+        className: finalClassName,
+        email: auth.currentUser.email || '',
+        role: profile.role || 'student',
+        status: 'hadir',
+        dateKey: date.dateKey,
+        date: date.dateKey,
+        checkedInAt: new Date().toISOString(),
+        attendedAt: serverTimestamp(),
+      },
+      { merge: true },
+    );
+  } catch (flatErr) {
+    console.warn('Simpan flat attendance_records Firestore notice:', flatErr);
+  }
+}
+
+export interface GlobalAttendanceRecord {
+  id: string;
+  uid: string;
+  institutionId?: string;
+  name: string;
+  className: string;
+  email?: string;
+  userName?: string;
+  userEmail?: string;
+  role?: string;
+  status: 'hadir';
+  dateKey: string;
+  date: string;
+  checkedInAt: string;
+  attendedAt?: FirestoreAttendanceRecord['attendedAt'];
+}
+
+/**
+ * Berlangganan seluruh catatan presensi untuk Dashboard Guru.
+ * Menggabungkan database Firestore dan penyimpanan sinkronisasi lokal.
+ */
+export function subscribeAllAttendances(
+  callback: (records: GlobalAttendanceRecord[]) => void,
+  _institutionId?: string,
+): () => void {
+  const getCombinedLocal = (): GlobalAttendanceRecord[] => {
+    const list: GlobalAttendanceRecord[] = [];
+    if (typeof window === 'undefined') return list;
+    try {
+      // 1. Baca key global atomika-classroom-attendance-v1
+      const raw = window.localStorage.getItem(ATTENDANCE_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          parsed.forEach((item, idx) => {
+            const dateStr = item.date || item.dateKey || getJakartaDateParts().dateKey;
+            const uid = item.uid || `local-${idx}`;
+            list.push({
+              id: `${uid}_${dateStr}`,
+              uid,
+              name: item.name || 'Siswa ATOMIKA',
+              className: item.className || 'Belum diatur',
+              email: item.email || '',
+              role: item.role || (item.name?.toLowerCase().includes('wilda') ? 'teacher' : 'student'),
+              status: 'hadir',
+              dateKey: dateStr,
+              date: dateStr,
+              checkedInAt: item.checkedInAt || item.attendedAt || new Date().toISOString(),
+              attendedAt: item.attendedAt || item.checkedInAt || new Date().toISOString(),
+            });
+          });
+        }
+      }
+      // 2. Scan semua key localStorage yang berpola ATTENDANCE_STORAGE_KEY:uid:
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const k = window.localStorage.key(i);
+        if (k && k.startsWith(`${ATTENDANCE_STORAGE_KEY}:uid:`)) {
+          const userUid = k.replace(`${ATTENDANCE_STORAGE_KEY}:uid:`, '');
+          const userRaw = window.localStorage.getItem(k);
+          if (userRaw) {
+            const userParsed = JSON.parse(userRaw);
+            if (Array.isArray(userParsed)) {
+              userParsed.forEach((uItem) => {
+                const dateStr =
+                  uItem.dateKey ||
+                  (uItem.attendedAt
+                    ? getJakartaDateParts(parseAttendanceDate(uItem.attendedAt)).dateKey
+                    : getJakartaDateParts().dateKey);
+                const recId = `${userUid}_${dateStr}`;
+                if (!list.some((existing) => existing.id === recId)) {
+                  list.push({
+                    id: recId,
+                    uid: userUid,
+                    name: uItem.name || 'Siswa ATOMIKA',
+                    className: uItem.className || 'Belum diatur',
+                    email: uItem.email || '',
+                    role: uItem.role || (uItem.name?.toLowerCase().includes('wilda') ? 'teacher' : 'student'),
+                    status: 'hadir',
+                    dateKey: dateStr,
+                    date: dateStr,
+                    checkedInAt: typeof uItem.attendedAt === 'string' ? uItem.attendedAt : new Date().toISOString(),
+                    attendedAt: uItem.attendedAt || new Date().toISOString(),
+                  });
+                }
+              });
+            }
+          }
+        }
+      }
+    } catch {
+      // Abaikan error parsing storage
+    }
+    return list;
+  };
+
+  // Kirim data awal lokal secara instan
+  const initialLocal = getCombinedLocal();
+  callback(initialLocal);
+
+  if (!db || !isFirebaseConfigured) {
+    const handleStorage = () => callback(getCombinedLocal());
+    window.addEventListener('classroom-storage-update', handleStorage);
+    return () => window.removeEventListener('classroom-storage-update', handleStorage);
+  }
+
+  let remoteRecords: GlobalAttendanceRecord[] = [];
+
+  const deliverMerged = () => {
+    const local = getCombinedLocal();
+    const map = new Map<string, GlobalAttendanceRecord>();
+
+    for (const r of local) {
+      map.set(r.id, r);
+    }
+    for (const r of remoteRecords) {
+      map.set(r.id, r);
+    }
+
+    const merged = Array.from(map.values()).sort((a, b) => {
+      const timeA = parseAttendanceMillis(a.attendedAt || a.checkedInAt);
+      const timeB = parseAttendanceMillis(b.attendedAt || b.checkedInAt);
+      return timeB - timeA;
+    });
+
+    callback(merged);
+  };
+
+  let unsubRemote: (() => void) | null = null;
+  try {
+    const q = query(collection(db, 'attendance_records'), limit(200));
+    unsubRemote = onSnapshot(
+      q,
+      (snapshot) => {
+        remoteRecords = snapshot.docs.map((docSnap) => {
+          const d = docSnap.data();
+          const dateStr = d.dateKey || d.date || getJakartaDateParts().dateKey;
+          return {
+            id: docSnap.id,
+            uid: d.uid || docSnap.id,
+            name: d.name || 'Siswa ATOMIKA',
+            className: d.className || 'Belum diatur',
+            email: d.email || '',
+            role: d.role || 'student',
+            status: 'hadir',
+            dateKey: dateStr,
+            date: dateStr,
+            checkedInAt: typeof d.checkedInAt === 'string' ? d.checkedInAt : new Date().toISOString(),
+            attendedAt: d.attendedAt,
+          };
+        });
+        deliverMerged();
+      },
+      (err) => {
+        console.warn('Gagal membaca attendance_records di Firestore:', err);
+        deliverMerged();
+      },
+    );
+  } catch {
+    // Abaikan
+  }
+
+  const handleStorage = () => deliverMerged();
+  window.addEventListener('classroom-storage-update', handleStorage);
+
+  return () => {
+    if (unsubRemote) unsubRemote();
+    window.removeEventListener('classroom-storage-update', handleStorage);
+  };
 }
 
 export function subscribeAttendanceHistory(
