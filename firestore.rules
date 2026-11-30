@@ -149,6 +149,13 @@ service cloud.firestore {
           || isTeacherAccount()
         );
     }
+    match /{path=**}/days/{dayId} {
+  allow read: if isSignedIn()
+    && (
+      resource.data.uid == request.auth.uid
+      || isTeacherAccount()
+    );
+}
 
     match /essay_submissions/{submissionId} {
       allow read: if isSignedIn()
