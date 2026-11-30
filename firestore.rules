@@ -1,28 +1,11 @@
+
 rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+
     function isSignedIn() {
       return request.auth != null;
-    }
-
-    function profilePath(uid) {
-      return /databases/$(database)/documents/profiles/$(uid);
-    }
-
-    function teacherPath(uid) {
-      return /databases/$(database)/documents/teachers/$(uid);
-    }
-
-    function isValidInstitutionId(value) {
-      return value is string && value.matches('^[A-Za-z0-9_-]{1,80}$');
-    }
-
-    function hasAssignedProfile(uid) {
-      return isSignedIn()
-        && request.auth.uid == uid
-        && exists(profilePath(uid))
-        && isValidInstitutionId(get(profilePath(uid)).data.institutionId);
     }
 
     function isTeacherAccount() {
@@ -34,36 +17,21 @@ service cloud.firestore {
             && request.auth.token.email.lower() == 'wildatuzzahrah@gmail.com'
           )
           || (
-            exists(teacherPath(request.auth.uid))
-            && get(teacherPath(request.auth.uid)).data.role == 'teacher'
+            exists(/databases/$(database)/documents/teachers/$(request.auth.uid))
+            && get(/databases/$(database)/documents/teachers/$(request.auth.uid)).data.role == 'teacher'
           )
         );
     }
 
-    function isTeacherFor(institutionId) {
-      return isSignedIn()
-        && isValidInstitutionId(institutionId)
-        && (
-          isTeacherAccount()
-          || (
-            exists(teacherPath(request.auth.uid))
-            && get(teacherPath(request.auth.uid)).data.institutionId == institutionId
-          )
-        );
-    }
-
-    function matchesStudentProfile(data, uid) {
-      let profile = get(profilePath(uid)).data;
-      return data.uid == uid
-        && data.institutionId == profile.institutionId
-        && data.className == profile.className;
+    function validInstitution(data) {
+      return data.institutionId == 'atomika-sma';
     }
 
     function validStudentActivity(data, uid) {
       return isSignedIn()
         && request.auth.uid == uid
         && data.uid == uid
-        && (!('institutionId' in data) || isValidInstitutionId(data.institutionId))
+        && validInstitution(data)
         && data.activity is string
         && data.activity.size() > 0
         && data.path is string
@@ -73,8 +41,8 @@ service cloud.firestore {
     function validQuizAttempt(data, attemptId) {
       return isSignedIn()
         && request.auth.uid == data.uid
-        && (data.id == attemptId || !('id' in data))
-        && (!('institutionId' in data) || isValidInstitutionId(data.institutionId))
+        && validInstitution(data)
+        && (!('id' in data) || data.id == attemptId)
         && data.moduleId is string
         && data.score is number
         && data.maxScore is number
@@ -91,73 +59,118 @@ service cloud.firestore {
       return isSignedIn()
         && request.auth.uid == uid
         && data.uid == uid
+        && validInstitution(data)
         && data.status == 'hadir'
         && data.name is string;
     }
 
     match /profiles/{userId} {
-      allow get: if isSignedIn() && (request.auth.uid == userId || isTeacherAccount());
+      allow get: if isSignedIn()
+        && (request.auth.uid == userId || isTeacherAccount());
+
       allow list: if isTeacherAccount();
+
       allow create, update: if isSignedIn()
         && request.auth.uid == userId
-        && (!('role' in request.resource.data) || request.resource.data.role == 'student' || isTeacherAccount())
-        && (!('institutionId' in request.resource.data) || isValidInstitutionId(request.resource.data.institutionId));
+        && validInstitution(request.resource.data)
+        && (
+          request.resource.data.role == 'student'
+          || (request.resource.data.role == 'teacher' && isTeacherAccount())
+        );
+
       allow delete: if false;
     }
 
     match /teachers/{teacherUid} {
-      allow get: if isSignedIn() && (request.auth.uid == teacherUid || isTeacherAccount());
+      allow get: if isSignedIn()
+        && (request.auth.uid == teacherUid || isTeacherAccount());
+
       allow list: if isTeacherAccount();
+
       allow create, update: if isSignedIn()
         && request.auth.uid == teacherUid
         && isTeacherAccount()
-        && isValidInstitutionId(request.resource.data.institutionId);
+        && request.resource.data.role == 'teacher'
+        && validInstitution(request.resource.data);
+
       allow delete: if false;
     }
 
     match /student_activities/{userId} {
-      allow read: if isTeacherAccount()
-        || (isSignedIn() && request.auth.uid == userId)
-        || isTeacherFor(resource.data.institutionId);
-      allow create, update: if isSignedIn()
-        && request.auth.uid == userId
-        && validStudentActivity(request.resource.data, userId);
+      allow read: if isSignedIn()
+        && (request.auth.uid == userId || isTeacherAccount());
+
+      allow create, update: if validStudentActivity(
+        request.resource.data, userId
+      );
+
       allow delete: if isTeacherAccount();
     }
 
     match /quiz_attempts/{attemptId} {
-      allow read: if isTeacherAccount()
-        || (isSignedIn() && resource.data.uid == request.auth.uid)
-        || isTeacherFor(resource.data.institutionId);
-      allow create: if isSignedIn()
-        && validQuizAttempt(request.resource.data, attemptId);
+      allow read: if isSignedIn()
+        && (
+          resource.data.uid == request.auth.uid
+          || isTeacherAccount()
+        );
+
+      allow create: if validQuizAttempt(
+        request.resource.data, attemptId
+      );
+
       allow update, delete: if isTeacherAccount();
     }
 
     match /attendance_records/{recordId} {
-      allow read, write: if isSignedIn();
+      allow read: if isSignedIn()
+        && (
+          resource.data.uid == request.auth.uid
+          || isTeacherAccount()
+        );
+
+      allow create: if validAttendance(
+        request.resource.data,
+        request.resource.data.uid
+      );
+
+      allow update: if isSignedIn()
+        && (
+          isTeacherAccount()
+          || validAttendance(request.resource.data, request.auth.uid)
+        );
+
+      allow delete: if isTeacherAccount();
     }
 
     match /attendance/{userId}/{allPaths=**} {
       allow read, write: if isSignedIn()
-        && (request.auth.uid == userId || isTeacherAccount());
-    }
-
-    match /{path=**}/days/{day} {
-      allow read, write: if isSignedIn();
-    }
-
-    match /{path=**}/records/{recordId} {
-      allow read, write: if isSignedIn();
+        && (
+          request.auth.uid == userId
+          || isTeacherAccount()
+        );
     }
 
     match /essay_submissions/{submissionId} {
-      allow read: if (isSignedIn() && resource.data.uid == request.auth.uid)
-        || isTeacherAccount()
-        || isTeacherFor(resource.data.institutionId);
-      allow create, update: if (isSignedIn() && request.auth.uid == request.resource.data.uid)
-        || isTeacherAccount()
-        || isTeacherFor(request.resource.data.institutionId);
+      allow read: if isSignedIn()
+        && (
+          resource.data.uid == request.auth.uid
+          || isTeacherAccount()
+        );
+
+      allow create: if isSignedIn()
+        && request.auth.uid == request.resource.data.uid
+        && validInstitution(request.resource.data);
+
+      allow update: if isSignedIn()
+        && (
+          isTeacherAccount()
+          || (
+            resource.data.uid == request.auth.uid
+            && request.resource.data.uid == request.auth.uid
+            && validInstitution(request.resource.data)
+          )
+        );
+
       allow delete: if false;
     }
   }

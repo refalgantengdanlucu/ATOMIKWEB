@@ -148,6 +148,8 @@ export function AuthPage() {
 
   const [name, setName] = useState('');
   const [className, setClassName] = useState('');
+  const [googleProfileRequired, setGoogleProfileRequired] = useState(false);
+  const [googleSignInInProgress, setGoogleSignInInProgress] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
@@ -171,7 +173,14 @@ export function AuthPage() {
   }, [isReset, resetCode]);
 
   useEffect(() => {
-    if (status === 'ready' && profile && auth?.currentUser && !isReset) {
+    if (
+      status === 'ready' &&
+      profile &&
+      auth?.currentUser &&
+      !isReset &&
+      !googleProfileRequired &&
+      !googleSignInInProgress
+    ) {
       const isTeacher = profile.role === 'teacher';
       const dest =
         returnTo && returnTo !== '/'
@@ -181,7 +190,7 @@ export function AuthPage() {
             : '/materi';
       navigate(dest, { replace: true });
     }
-  }, [isReset, navigate, profile, returnTo, status]);
+  }, [isReset, navigate, profile, returnTo, status, googleProfileRequired, googleSignInInProgress]);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -249,7 +258,7 @@ export function AuthPage() {
               },
               { merge: true },
             );
-          } catch {}
+          } catch { }
         }
 
         const dest = returnTo && returnTo !== '/'
@@ -326,6 +335,58 @@ export function AuthPage() {
       setError(message);
     } finally {
       setBusy(false);
+      setGoogleSignInInProgress(false);
+    }
+  };
+
+
+  const saveGoogleProfile = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError('');
+
+    const currentUser = auth?.currentUser;
+    const fullName = name.trim().replace(/\s+/g, ' ');
+    const studentClass = className.trim().replace(/\s+/g, ' ');
+
+    if (!currentUser || !db) {
+      setError('Koneksi akun atau database belum tersedia. Silakan coba lagi.');
+      return;
+    }
+
+    if (!fullName || !studentClass) {
+      setError('Nama lengkap dan kelas wajib diisi.');
+      return;
+    }
+
+    setBusy(true);
+
+    try {
+      await setDoc(doc(db, 'profiles', currentUser.uid), {
+        uid: currentUser.uid,
+        name: fullName,
+        email: currentUser.email,
+        className: studentClass,
+        role: 'student',
+        institutionId: DEFAULT_INSTITUTION_ID,
+        lastSeen: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      }, { merge: true });
+
+      setGoogleProfileRequired(false);
+
+      const dest = returnTo && returnTo !== '/'
+        ? (returnTo.startsWith('/panel-guru') ? '/materi' : returnTo)
+        : '/materi';
+
+      navigate(dest, { replace: true });
+    } catch (caught) {
+      const authError = caught instanceof Error
+        ? caught
+        : new Error('Gagal menyimpan profil.');
+
+      setError(errorMessage(authError));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -334,11 +395,15 @@ export function AuthPage() {
       setError('Layanan autentikasi belum dikonfigurasi. Hubungi administrator website.');
       return;
     }
+
     setError('');
     setBusy(true);
+    setGoogleSignInInProgress(true);
+
     try {
       setRememberSession(remember);
       await applySessionPersistence();
+
       const cred = await signInWithPopup(auth, new GoogleAuthProvider());
       const isTeacher = isTeacherEmail(cred.user?.email);
 
@@ -357,6 +422,7 @@ export function AuthPage() {
               },
               { merge: true },
             );
+
             await setDoc(
               doc(db, 'profiles', cred.user.uid),
               {
@@ -368,6 +434,7 @@ export function AuthPage() {
             );
           } else {
             const profileDoc = await getDoc(doc(db, 'profiles', cred.user.uid));
+
             if (!profileDoc.exists()) {
               await setDoc(doc(db, 'profiles', cred.user.uid), {
                 uid: cred.user.uid,
@@ -380,27 +447,54 @@ export function AuthPage() {
                 updatedAt: new Date().toISOString(),
               });
             } else {
-              await setDoc(doc(db, 'profiles', cred.user.uid), {
-                email: cred.user.email,
-                lastSeen: new Date().toISOString(),
-              }, { merge: true });
+              await setDoc(
+                doc(db, 'profiles', cred.user.uid),
+                {
+                  email: cred.user.email,
+                  lastSeen: new Date().toISOString(),
+                },
+                { merge: true },
+              );
             }
           }
         } catch {
           // Abaikan error sinkronisasi offline
         }
       }
+
+      if (!isTeacher) {
+        const profileDoc = db
+          ? await getDoc(doc(db, 'profiles', cred.user.uid))
+          : null;
+
+        const savedClass = profileDoc?.exists()
+          ? profileDoc.data().className
+          : '';
+
+        if (!savedClass || savedClass === 'Belum diatur') {
+          setName(cred.user.displayName || '');
+          setClassName('');
+          setGoogleProfileRequired(true);
+          return;
+        }
+      }
+
       const dest = returnTo && returnTo !== '/'
         ? (isTeacher ? returnTo : (returnTo.startsWith('/panel-guru') ? '/materi' : returnTo))
         : (isTeacher ? '/panel-guru' : '/materi');
+
       navigate(dest, { replace: true });
     } catch (caught) {
-      const authError = caught instanceof Error ? caught : new Error('Google Sign-In gagal dimulai.');
+      const authError = caught instanceof Error
+        ? caught
+        : new Error('Google Sign-In gagal dimulai.');
+
       setError(errorMessage(authError));
     } finally {
       setBusy(false);
     }
   };
+
 
   if (status === 'loading') {
     return (
@@ -462,7 +556,7 @@ export function AuthPage() {
         <Brand />
 
         <div className="auth-heading">
-          {isLogin && (
+          {isLogin && !googleProfileRequired && (
             <>
               <h1 id="auth-title">Selamat Datang Kembali!</h1>
               <p>Masuk untuk melanjutkan pembelajaran di ATOMIKA.</p>
@@ -507,7 +601,53 @@ export function AuthPage() {
           </div>
         )}
 
-        {isLogin && (
+        {googleProfileRequired && (
+          <>
+            <div className="auth-heading">
+              <h1 id="auth-title">Lengkapi Profil</h1>
+              <p>Lengkapi nama dan kelas sebelum mulai belajar di ATOMIKA.</p>
+            </div>
+
+            <form
+              className="auth-form"
+              onSubmit={(event) => void saveGoogleProfile(event)}
+            >
+              <label className="auth-field" htmlFor="google-full-name">
+                <span>Nama lengkap</span>
+                <input
+                  id="google-full-name"
+                  type="text"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  required
+                />
+              </label>
+
+              <label className="auth-field" htmlFor="google-class-name">
+                <span>Kelas</span>
+                <input
+                  id="google-class-name"
+                  type="text"
+                  placeholder="Contoh: XI IPA 1"
+                  value={className}
+                  onChange={(event) => setClassName(event.target.value)}
+                  required
+                />
+              </label>
+
+              <button
+                type="submit"
+                className="auth-primary-button"
+                disabled={busy || !isFirebaseConfigured}
+              >
+                {busy ? 'Menyimpan...' : 'Simpan Profil'}
+              </button>
+            </form>
+          </>
+        )}
+
+
+        {isLogin && !googleProfileRequired && (
           <>
             <button
               type="button"
@@ -524,141 +664,143 @@ export function AuthPage() {
           </>
         )}
 
-        <form className="auth-form" onSubmit={(event) => void submit(event)}>
-          {isRegister && (
-            <label className="auth-field" htmlFor="full-name">
-              <span>Nama lengkap</span>
-              <span className="auth-input-wrap">
-                <span className="auth-user-icon" aria-hidden="true">A</span>
-                <input
-                  id="full-name"
-                  name="name"
-                  type="text"
-                  autoComplete="name"
-                  maxLength={80}
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  required
-                />
-              </span>
-            </label>
-          )}
+        {!googleProfileRequired && (
+          <form className="auth-form" onSubmit={(event) => void submit(event)}>
+            {isRegister && (
+              <label className="auth-field" htmlFor="full-name">
+                <span>Nama lengkap</span>
+                <span className="auth-input-wrap">
+                  <span className="auth-user-icon" aria-hidden="true">A</span>
+                  <input
+                    id="full-name"
+                    name="name"
+                    type="text"
+                    autoComplete="name"
+                    maxLength={80}
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                    required
+                  />
+                </span>
+              </label>
+            )}
 
-          {isRegister && (
-            <label className="auth-field" htmlFor="class-name">
-              <span>Kelas <span className="auth-optional">(opsional)</span></span>
-              <span className="auth-input-wrap">
-                <span className="auth-user-icon" aria-hidden="true">K</span>
-                <input
-                  id="class-name"
-                  name="className"
-                  type="text"
-                  autoComplete="off"
-                  maxLength={40}
-                  placeholder="Contoh: XI IPA 1"
-                  value={className}
-                  onChange={(event) => setClassName(event.target.value)}
-                />
-              </span>
-            </label>
-          )}
+            {isRegister && (
+              <label className="auth-field" htmlFor="class-name">
+                <span>Kelas <span className="auth-optional">(opsional)</span></span>
+                <span className="auth-input-wrap">
+                  <span className="auth-user-icon" aria-hidden="true">K</span>
+                  <input
+                    id="class-name"
+                    name="className"
+                    type="text"
+                    autoComplete="off"
+                    maxLength={40}
+                    placeholder="Contoh: XI IPA 1"
+                    value={className}
+                    onChange={(event) => setClassName(event.target.value)}
+                  />
+                </span>
+              </label>
+            )}
 
-          {(isLogin || isRegister || isForgot) && (
-            <label className="auth-field" htmlFor="email">
-              <span>Alamat email</span>
-              <span className="auth-input-wrap">
-                <Mail size={18} aria-hidden="true" />
-                <input
-                  id="email"
-                  name="email"
-                  type="email"
-                  autoComplete="email"
-                  maxLength={254}
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  required
-                />
-              </span>
-            </label>
-          )}
+            {(isLogin || isRegister || isForgot) && (
+              <label className="auth-field" htmlFor="email">
+                <span>Alamat email</span>
+                <span className="auth-input-wrap">
+                  <Mail size={18} aria-hidden="true" />
+                  <input
+                    id="email"
+                    name="email"
+                    type="email"
+                    autoComplete="email"
+                    maxLength={254}
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    required
+                  />
+                </span>
+              </label>
+            )}
 
-          {(isLogin || isRegister || isReset) && (
-            <PasswordField
-              id={isReset ? 'new-password' : 'password'}
-              label={isReset ? 'Kata sandi baru' : 'Kata sandi'}
-              value={password}
-              onChange={setPassword}
-              autoComplete={isLogin ? 'current-password' : 'new-password'}
-            />
-          )}
-
-          {(isRegister || isReset) && (
-            <>
-              <div className="auth-password-rules" aria-live="polite">
-                {passwordRequirements.map(({ label, test }) => (
-                  <span key={label} className={test(password) ? 'is-valid' : ''}>
-                    <CheckCircle2 size={14} aria-hidden="true" /> {label}
-                  </span>
-                ))}
-              </div>
+            {(isLogin || isRegister || isReset) && (
               <PasswordField
-                id="confirm-password"
-                label="Konfirmasi kata sandi"
-                value={confirmation}
-                onChange={setConfirmation}
-                autoComplete="new-password"
+                id={isReset ? 'new-password' : 'password'}
+                label={isReset ? 'Kata sandi baru' : 'Kata sandi'}
+                value={password}
+                onChange={setPassword}
+                autoComplete={isLogin ? 'current-password' : 'new-password'}
               />
-              <div className="auth-strength" aria-label={`Kekuatan kata sandi: ${strength} dari 4`}>
-                <div className="auth-strength-bars">
-                  {[1, 2, 3, 4].map((level) => (
-                    <span key={level} className={strength >= level ? `strength-${strength}` : ''} />
+            )}
+
+            {(isRegister || isReset) && (
+              <>
+                <div className="auth-password-rules" aria-live="polite">
+                  {passwordRequirements.map(({ label, test }) => (
+                    <span key={label} className={test(password) ? 'is-valid' : ''}>
+                      <CheckCircle2 size={14} aria-hidden="true" /> {label}
+                    </span>
                   ))}
                 </div>
-                <span>{password ? ['Lemah', 'Lemah', 'Cukup', 'Baik', 'Kuat'][strength] : 'Kekuatan kata sandi'}</span>
-              </div>
-            </>
-          )}
+                <PasswordField
+                  id="confirm-password"
+                  label="Konfirmasi kata sandi"
+                  value={confirmation}
+                  onChange={setConfirmation}
+                  autoComplete="new-password"
+                />
+                <div className="auth-strength" aria-label={`Kekuatan kata sandi: ${strength} dari 4`}>
+                  <div className="auth-strength-bars">
+                    {[1, 2, 3, 4].map((level) => (
+                      <span key={level} className={strength >= level ? `strength-${strength}` : ''} />
+                    ))}
+                  </div>
+                  <span>{password ? ['Lemah', 'Lemah', 'Cukup', 'Baik', 'Kuat'][strength] : 'Kekuatan kata sandi'}</span>
+                </div>
+              </>
+            )}
 
-          {isRegister && (
-            <label className="auth-checkbox">
-              <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
-              <span>Ingat kata sandi saya</span>
-              <span className="auth-checkbox-note">Sesi diingat di perangkat ini; kata sandi tidak disimpan.</span>
-            </label>
-          )}
-
-          {isLogin && (
-            <div className="auth-form-options">
+            {isRegister && (
               <label className="auth-checkbox">
                 <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
-                <span>Ingat saya di perangkat ini</span>
+                <span>Ingat kata sandi saya</span>
+                <span className="auth-checkbox-note">Sesi diingat di perangkat ini; kata sandi tidak disimpan.</span>
               </label>
-              <Link to="/forgot-password">Lupa kata sandi?</Link>
-            </div>
-          )}
-
-          <button
-            type="submit"
-            className="auth-primary-button"
-            disabled={busy || !isFirebaseConfigured}
-            aria-busy={busy}
-          >
-            {busy ? (
-              <>
-                <span className="sr-only">Memproses...</span>
-                <SkeletonBlock className="skeleton-on-brand h-3.5 w-24 rounded" />
-              </>
-            ) : isLogin ? (
-              'Masuk'
-            ) : isRegister ? (
-              'Buat Akun'
-            ) : isForgot ? (
-              'Kirim Tautan Pemulihan'
-            ) : (
-              'Simpan Kata Sandi'
             )}
-          </button>
-        </form>
+
+            {isLogin && (
+              <div className="auth-form-options">
+                <label className="auth-checkbox">
+                  <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
+                  <span>Ingat saya di perangkat ini</span>
+                </label>
+                <Link to="/forgot-password">Lupa kata sandi?</Link>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              className="auth-primary-button"
+              disabled={busy || !isFirebaseConfigured}
+              aria-busy={busy}
+            >
+              {busy ? (
+                <>
+                  <span className="sr-only">Memproses...</span>
+                  <SkeletonBlock className="skeleton-on-brand h-3.5 w-24 rounded" />
+                </>
+              ) : isLogin ? (
+                'Masuk'
+              ) : isRegister ? (
+                'Buat Akun'
+              ) : isForgot ? (
+                'Kirim Tautan Pemulihan'
+              ) : (
+                'Simpan Kata Sandi'
+              )}
+            </button>
+          </form>
+        )}
 
         {isLogin && (
           <p className="auth-switch">

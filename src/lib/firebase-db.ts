@@ -218,6 +218,7 @@ export async function submitStudentAttendance(profile: AccessProfile): Promise<v
       name: finalName,
       className: finalClassName,
       email: auth.currentUser.email || '',
+      institutionId: finalInstitutionId,
       activity: 'Presensi · Hadir',
       path: '/presensi',
       progressSummary: 'Melakukan Presensi',
@@ -320,7 +321,7 @@ export interface GlobalAttendanceRecord {
  */
 export function subscribeAllAttendances(
   callback: (records: GlobalAttendanceRecord[]) => void,
-  _institutionId?: string,
+  institutionId?: string,
 ): () => void {
   const getCombinedLocal = (): GlobalAttendanceRecord[] => {
     const list: GlobalAttendanceRecord[] = [];
@@ -426,7 +427,12 @@ export function subscribeAllAttendances(
 
   let unsubRemote: (() => void) | null = null;
   try {
-    const q = query(collection(db, 'attendance_records'), limit(200));
+    const instId = institutionId || DEFAULT_INSTITUTION_ID;
+    const q = query(
+      collection(db, 'attendance_records'),
+      where('institutionId', '==', instId),
+      limit(200),
+    );
     unsubRemote = onSnapshot(
       q,
       (snapshot) => {
@@ -435,7 +441,7 @@ export function subscribeAllAttendances(
           const dateStr = d.dateKey || d.date || getJakartaDateParts().dateKey;
           return {
             id: docSnap.id,
-            uid: d.uid || docSnap.id,
+            institutionId: d.institutionId, uid: d.uid || docSnap.id,
             name: d.name || 'Siswa ATOMIKA',
             className: d.className || 'Belum diatur',
             email: d.email || '',
@@ -477,7 +483,7 @@ export function subscribeAttendanceHistory(
   callback(initialLocal);
 
   if (!db || !isFirebaseConfigured) {
-    return () => {};
+    return () => { };
   }
 
   let unsubLegacy: (() => void) | null = null;
@@ -551,7 +557,7 @@ export function subscribeAttendanceHistory(
  * Menyimpan aktivitas siswa ke koleksi 'student_activities' dan sinkronisasi lokal.
  */
 export async function saveStudentActivity(activity: StudentActivity): Promise<void> {
-  const finalUid = activity.uid || auth?.currentUser?.uid;
+  const finalUid = auth?.currentUser?.uid;
   if (!finalUid) return;
   const instId = activity.institutionId || DEFAULT_INSTITUTION_ID;
   const finalEmail = activity.email || auth?.currentUser?.email || '';
@@ -584,7 +590,7 @@ export async function saveStudentActivity(activity: StudentActivity): Promise<vo
       window.localStorage.setItem('atomika-classroom-activity-v1', JSON.stringify(filtered));
 
       window.dispatchEvent(new Event('classroom-storage-update'));
-    } catch {}
+    } catch { }
   }
 
   // 2. Simpan ke Firestore jika tersedia
@@ -634,13 +640,13 @@ export async function recordStudentSectionProgress(
   try {
     const savedVisits = window.localStorage.getItem(visitKey);
     visitedSectionIds = savedVisits ? (JSON.parse(savedVisits) as string[]) : [];
-  } catch {}
+  } catch { }
 
   if (sectionId && SECTIONS.some((item) => item.id === sectionId) && !visitedSectionIds.includes(sectionId)) {
     visitedSectionIds = [...visitedSectionIds, sectionId];
     try {
       window.localStorage.setItem(visitKey, JSON.stringify(visitedSectionIds));
-    } catch {}
+    } catch { }
   }
 
   const currentSection = SECTIONS.find((s) => s.id === sectionId);
@@ -689,14 +695,24 @@ export interface StudentProfileRecord {
 /**
  * Berlangganan data profil siswa terdaftar untuk tampilan guru.
  */
+
 export function subscribeStudentProfiles(
   callback: (profiles: StudentProfileRecord[]) => void,
+  institutionId?: string,
 ): () => void {
   if (!db || !isFirebaseConfigured) {
     callback([]);
-    return () => {};
+    return () => { };
   }
-  const q = query(collection(db, 'profiles'), limit(200));
+
+  const instId = institutionId || DEFAULT_INSTITUTION_ID;
+
+  const q = query(
+    collection(db, 'profiles'),
+    where('institutionId', '==', instId),
+    limit(200),
+  );
+
   return onSnapshot(
     q,
     (snapshot) => {
@@ -763,7 +779,7 @@ export function subscribeStudentActivities(
           });
         }
       }
-    } catch {}
+    } catch { }
     return list;
   };
 
@@ -812,7 +828,11 @@ export function subscribeStudentActivities(
 
   let unsubFirestore: (() => void) | null = null;
   try {
-    const q = query(collection(db, 'student_activities'), limit(200));
+    const q = query(
+      collection(db, 'student_activities'),
+      where('institutionId', '==', instId),
+      limit(200),
+    );
     unsubFirestore = onSnapshot(
       q,
       (snapshot) => {
@@ -871,6 +891,7 @@ export async function saveQuizAttempt(attempt: TrackedQuizResult): Promise<void>
     score: attempt.score,
     maxScore: attempt.maxScore,
     percent: attempt.percent,
+    status: 'submitted',
     submittedAt: attempt.submittedAt,
     serverReceivedAt: serverTimestamp(),
   });
@@ -886,7 +907,7 @@ export function subscribeQuizAttempts(
   const instId = institutionId || DEFAULT_INSTITUTION_ID;
   if (!db || !isFirebaseConfigured || !isValidInstitutionId(instId)) {
     callback([]);
-    return () => {};
+    return () => { };
   }
 
   const q = query(

@@ -159,7 +159,7 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
 
   useEffect(() => {
     const unsubAttempts = subscribeAcceptedAttempts(setFeed, institutionId);
-    const unsubProfiles = subscribeStudentProfiles(setProfiles);
+    const unsubProfiles = subscribeStudentProfiles(setProfiles, institutionId);
     const unsubActivities = subscribeStudentActivities(setActivities, institutionId);
     const unsubEssays = subscribeAllEssaySubmissions(setEssaySubmissions, institutionId);
     const unsubAttendance = subscribeAllAttendances(setAttendances, institutionId);
@@ -539,11 +539,10 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
           <button
             type="button"
             onClick={() => setActiveTab('roster')}
-            className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all sm:text-sm ${
-              activeTab === 'roster'
-                ? 'border-b-2 border-[#C2410C] bg-orange-50 text-[#C2410C]'
-                : 'text-[#475569] hover:bg-orange-50/50 hover:text-[#172033]'
-            }`}
+            className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all sm:text-sm ${activeTab === 'roster'
+              ? 'border-b-2 border-[#C2410C] bg-orange-50 text-[#C2410C]'
+              : 'text-[#475569] hover:bg-orange-50/50 hover:text-[#172033]'
+              }`}
           >
             <Users className="h-4 w-4" />
             <span>Aktivitas & Daftar Murid</span>
@@ -555,11 +554,10 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
           <button
             type="button"
             onClick={() => setActiveTab('attendance_recap')}
-            className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all sm:text-sm ${
-              activeTab === 'attendance_recap'
-                ? 'border-b-2 border-[#C2410C] bg-orange-50 text-[#C2410C]'
-                : 'text-[#475569] hover:bg-orange-50/50 hover:text-[#172033]'
-            }`}
+            className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all sm:text-sm ${activeTab === 'attendance_recap'
+              ? 'border-b-2 border-[#C2410C] bg-orange-50 text-[#C2410C]'
+              : 'text-[#475569] hover:bg-orange-50/50 hover:text-[#172033]'
+              }`}
           >
             <CalendarCheck className="h-4 w-4" />
             <span>Rekap Presensi</span>
@@ -571,11 +569,10 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
           <button
             type="button"
             onClick={() => setActiveTab('quiz_recap')}
-            className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all sm:text-sm ${
-              activeTab === 'quiz_recap'
-                ? 'border-b-2 border-[#C2410C] bg-orange-50 text-[#C2410C]'
-                : 'text-[#475569] hover:bg-orange-50/50 hover:text-[#172033]'
-            }`}
+            className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all sm:text-sm ${activeTab === 'quiz_recap'
+              ? 'border-b-2 border-[#C2410C] bg-orange-50 text-[#C2410C]'
+              : 'text-[#475569] hover:bg-orange-50/50 hover:text-[#172033]'
+              }`}
           >
             <BookOpen className="h-4 w-4" />
             <span>Rekap Kuis 1, 2, 3</span>
@@ -584,11 +581,10 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
           <button
             type="button"
             onClick={() => setActiveTab('essay_recap')}
-            className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all sm:text-sm ${
-              activeTab === 'essay_recap'
-                ? 'border-b-2 border-[#C2410C] bg-orange-50 text-[#C2410C]'
-                : 'text-[#475569] hover:bg-orange-50/50 hover:text-[#172033]'
-            }`}
+            className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all sm:text-sm ${activeTab === 'essay_recap'
+              ? 'border-b-2 border-[#C2410C] bg-orange-50 text-[#C2410C]'
+              : 'text-[#475569] hover:bg-orange-50/50 hover:text-[#172033]'
+              }`}
           >
             <FileText className="h-4 w-4" />
             <span>Latihan Soal Essay</span>
@@ -600,11 +596,10 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
           <button
             type="button"
             onClick={() => setActiveTab('attempts')}
-            className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all sm:text-sm ${
-              activeTab === 'attempts'
-                ? 'border-b-2 border-[#C2410C] bg-orange-50 text-[#C2410C]'
-                : 'text-[#475569] hover:bg-orange-50/50 hover:text-[#172033]'
-            }`}
+            className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all sm:text-sm ${activeTab === 'attempts'
+              ? 'border-b-2 border-[#C2410C] bg-orange-50 text-[#C2410C]'
+              : 'text-[#475569] hover:bg-orange-50/50 hover:text-[#172033]'
+              }`}
           >
             <BarChart3 className="h-4 w-4" />
             <span>Riwayat Percobaan Kuis</span>
@@ -873,11 +868,10 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
                             <div className="flex items-center gap-1.5 text-xs">
                               {/* Kuis 1 */}
                               <span
-                                className={`rounded px-1.5 py-0.5 font-bold ${
-                                  q1 !== undefined
-                                    ? 'bg-green-100 text-green-800'
-                                    : 'bg-slate-100 text-slate-400'
-                                }`}
+                                className={`rounded px-1.5 py-0.5 font-bold ${q1 !== undefined
+                                  ? 'bg-green-100 text-green-800'
+                                  : 'bg-slate-100 text-slate-400'
+                                  }`}
                                 title={q1 !== undefined ? `Kuis 1: ${q1}%` : 'Kuis 1 Belum'}
                               >
                                 K1: {q1 !== undefined ? `${q1}%` : '—'}
@@ -885,11 +879,10 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
 
                               {/* Kuis 2 */}
                               <span
-                                className={`rounded px-1.5 py-0.5 font-bold ${
-                                  q2 !== undefined
-                                    ? 'bg-green-100 text-green-800'
-                                    : 'bg-slate-100 text-slate-400'
-                                }`}
+                                className={`rounded px-1.5 py-0.5 font-bold ${q2 !== undefined
+                                  ? 'bg-green-100 text-green-800'
+                                  : 'bg-slate-100 text-slate-400'
+                                  }`}
                                 title={q2 !== undefined ? `Kuis 2: ${q2}%` : 'Kuis 2 Belum'}
                               >
                                 K2: {q2 !== undefined ? `${q2}%` : '—'}
@@ -897,11 +890,10 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
 
                               {/* Kuis 3 */}
                               <span
-                                className={`rounded px-1.5 py-0.5 font-bold ${
-                                  q3 !== undefined
-                                    ? 'bg-green-100 text-green-800'
-                                    : 'bg-slate-100 text-slate-400'
-                                }`}
+                                className={`rounded px-1.5 py-0.5 font-bold ${q3 !== undefined
+                                  ? 'bg-green-100 text-green-800'
+                                  : 'bg-slate-100 text-slate-400'
+                                  }`}
                                 title={q3 !== undefined ? `Kuis 3: ${q3}%` : 'Kuis 3 Belum'}
                               >
                                 K3: {q3 !== undefined ? `${q3}%` : '—'}
@@ -918,13 +910,12 @@ export function TeacherDashboard({ institutionId }: { institutionId: string }) {
                           {/* Latihan Essay */}
                           <td className="px-4 py-4">
                             <span
-                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                                student.essayAnsweredCount === 6
-                                  ? 'bg-green-100 text-green-800'
-                                  : student.essayAnsweredCount > 0
-                                    ? 'bg-amber-100 text-amber-800'
-                                    : 'bg-slate-100 text-slate-500'
-                              }`}
+                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold ${student.essayAnsweredCount === 6
+                                ? 'bg-green-100 text-green-800'
+                                : student.essayAnsweredCount > 0
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-slate-100 text-slate-500'
+                                }`}
                             >
                               <FileText className="h-3 w-3" />
                               {student.essayAnsweredCount} / 6 Soal
@@ -1244,11 +1235,10 @@ function StudentDetailModal({
           <button
             type="button"
             onClick={() => setDetailTab('progress')}
-            className={`pb-3 px-3 text-xs sm:text-sm font-bold transition-all border-b-2 flex items-center gap-1.5 ${
-              detailTab === 'progress'
-                ? 'border-[#C2410C] text-[#C2410C]'
-                : 'border-transparent text-[#64748B] hover:text-[#172033]'
-            }`}
+            className={`pb-3 px-3 text-xs sm:text-sm font-bold transition-all border-b-2 flex items-center gap-1.5 ${detailTab === 'progress'
+              ? 'border-[#C2410C] text-[#C2410C]'
+              : 'border-transparent text-[#64748B] hover:text-[#172033]'
+              }`}
           >
             <CheckCircle2 className="h-4 w-4" />
             <span>Progres Materi ({student.progressPercent}%)</span>
@@ -1257,11 +1247,10 @@ function StudentDetailModal({
           <button
             type="button"
             onClick={() => setDetailTab('attendance')}
-            className={`pb-3 px-3 text-xs sm:text-sm font-bold transition-all border-b-2 flex items-center gap-1.5 ${
-              detailTab === 'attendance'
-                ? 'border-[#C2410C] text-[#C2410C]'
-                : 'border-transparent text-[#64748B] hover:text-[#172033]'
-            }`}
+            className={`pb-3 px-3 text-xs sm:text-sm font-bold transition-all border-b-2 flex items-center gap-1.5 ${detailTab === 'attendance'
+              ? 'border-[#C2410C] text-[#C2410C]'
+              : 'border-transparent text-[#64748B] hover:text-[#172033]'
+              }`}
           >
             <CalendarCheck className="h-4 w-4" />
             <span>Presensi ({student.attendances.length}x Hadir)</span>
@@ -1270,11 +1259,10 @@ function StudentDetailModal({
           <button
             type="button"
             onClick={() => setDetailTab('quizzes')}
-            className={`pb-3 px-3 text-xs sm:text-sm font-bold transition-all border-b-2 flex items-center gap-1.5 ${
-              detailTab === 'quizzes'
-                ? 'border-[#C2410C] text-[#C2410C]'
-                : 'border-transparent text-[#64748B] hover:text-[#172033]'
-            }`}
+            className={`pb-3 px-3 text-xs sm:text-sm font-bold transition-all border-b-2 flex items-center gap-1.5 ${detailTab === 'quizzes'
+              ? 'border-[#C2410C] text-[#C2410C]'
+              : 'border-transparent text-[#64748B] hover:text-[#172033]'
+              }`}
           >
             <BookOpen className="h-4 w-4" />
             <span>Hasil Kuis 1–3 ({student.quizzesCompletedCount}/3 Selesai)</span>
@@ -1283,11 +1271,10 @@ function StudentDetailModal({
           <button
             type="button"
             onClick={() => setDetailTab('essays')}
-            className={`pb-3 px-3 text-xs sm:text-sm font-bold transition-all border-b-2 flex items-center gap-1.5 ${
-              detailTab === 'essays'
-                ? 'border-b-2 border-[#C2410C] text-[#C2410C]'
-                : 'border-transparent text-[#64748B] hover:text-[#172033]'
-            }`}
+            className={`pb-3 px-3 text-xs sm:text-sm font-bold transition-all border-b-2 flex items-center gap-1.5 ${detailTab === 'essays'
+              ? 'border-b-2 border-[#C2410C] text-[#C2410C]'
+              : 'border-transparent text-[#64748B] hover:text-[#172033]'
+              }`}
           >
             <FileText className="h-4 w-4" />
             <span>Latihan Essay ({student.essayAnsweredCount}/6 Dijawab)</span>
@@ -1296,11 +1283,10 @@ function StudentDetailModal({
           <button
             type="button"
             onClick={() => setDetailTab('other')}
-            className={`pb-3 px-3 text-xs sm:text-sm font-bold transition-all border-b-2 flex items-center gap-1.5 ${
-              detailTab === 'other'
-                ? 'border-[#C2410C] text-[#C2410C]'
-                : 'border-transparent text-[#64748B] hover:text-[#172033]'
-            }`}
+            className={`pb-3 px-3 text-xs sm:text-sm font-bold transition-all border-b-2 flex items-center gap-1.5 ${detailTab === 'other'
+              ? 'border-[#C2410C] text-[#C2410C]'
+              : 'border-transparent text-[#64748B] hover:text-[#172033]'
+              }`}
           >
             <Sparkles className="h-4 w-4" />
             <span>Aktivitas Lain & Lab</span>
@@ -1356,13 +1342,12 @@ function StudentDetailModal({
                           <h4 className="font-bold text-[#172033] text-base">{topic.title}</h4>
                         </div>
                         <span
-                          className={`rounded-full px-2.5 py-1 text-xs font-bold ${
-                            isAllDone
-                              ? 'bg-green-100 text-green-800'
-                              : completedInTopic > 0
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-slate-100 text-slate-500'
-                          }`}
+                          className={`rounded-full px-2.5 py-1 text-xs font-bold ${isAllDone
+                            ? 'bg-green-100 text-green-800'
+                            : completedInTopic > 0
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-slate-100 text-slate-500'
+                            }`}
                         >
                           {completedInTopic} / {topicSections.length} Selesai
                         </span>
@@ -1375,9 +1360,8 @@ function StudentDetailModal({
                           return (
                             <li
                               key={sec.id}
-                              className={`flex items-center justify-between rounded-xl p-3 text-xs sm:text-sm ${
-                                isVisited ? 'bg-green-50/60 border border-green-200' : 'bg-slate-50 border border-slate-200 text-slate-500'
-                              }`}
+                              className={`flex items-center justify-between rounded-xl p-3 text-xs sm:text-sm ${isVisited ? 'bg-green-50/60 border border-green-200' : 'bg-slate-50 border border-slate-200 text-slate-500'
+                                }`}
                             >
                               <div className="flex items-center gap-2.5">
                                 {isVisited ? (
@@ -1560,16 +1544,14 @@ function StudentDetailModal({
                               return (
                                 <article
                                   key={q.id}
-                                  className={`rounded-xl border p-4 bg-white ${
-                                    isCorrect ? 'border-green-200' : 'border-red-200'
-                                  }`}
+                                  className={`rounded-xl border p-4 bg-white ${isCorrect ? 'border-green-200' : 'border-red-200'
+                                    }`}
                                 >
                                   <div className="flex items-center justify-between text-xs mb-1">
                                     <span className="font-bold text-[#64748B]">Soal {qIdx + 1}</span>
                                     <span
-                                      className={`rounded-full px-2 py-0.5 font-bold ${
-                                        isCorrect ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
-                                      }`}
+                                      className={`rounded-full px-2 py-0.5 font-bold ${isCorrect ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
+                                        }`}
                                     >
                                       {isCorrect ? '✓ Benar' : '✕ Belum Tepat'}
                                     </span>
@@ -1650,13 +1632,12 @@ function StudentDetailModal({
                           </h4>
                         </div>
                         <span
-                          className={`rounded-full px-2.5 py-0.5 text-xs font-bold shrink-0 ${
-                            hasAnswer
-                              ? sub?.teacherScore !== null && sub?.teacherScore !== undefined
-                                ? 'bg-green-100 text-green-800'
-                                : 'bg-blue-100 text-blue-800'
-                              : 'bg-slate-100 text-slate-500'
-                          }`}
+                          className={`rounded-full px-2.5 py-0.5 text-xs font-bold shrink-0 ${hasAnswer
+                            ? sub?.teacherScore !== null && sub?.teacherScore !== undefined
+                              ? 'bg-green-100 text-green-800'
+                              : 'bg-blue-100 text-blue-800'
+                            : 'bg-slate-100 text-slate-500'
+                            }`}
                         >
                           {hasAnswer
                             ? sub?.teacherScore !== null && sub?.teacherScore !== undefined
@@ -1898,9 +1879,8 @@ function AttemptDetails({ attempt, onClose }: { attempt: TeacherQuizAttempt; onC
                     </li>
                   ))}
                 </ul>
-                <p className={`mt-3 text-sm font-bold ${
-                  selectedOption ? isCorrect ? 'text-green-800' : 'text-red-800' : 'text-amber-900'
-                }`}>
+                <p className={`mt-3 text-sm font-bold ${selectedOption ? isCorrect ? 'text-green-800' : 'text-red-800' : 'text-amber-900'
+                  }`}>
                   {selectedOption ? isCorrect ? 'Benar' : 'Belum tepat' : 'Jawaban tidak tersedia'}
                 </p>
                 <p className="mt-1 break-words text-sm leading-6 text-[#334155]">

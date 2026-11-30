@@ -4,6 +4,7 @@ import {
   onSnapshot,
   limit,
   query,
+  where,
   serverTimestamp,
   setDoc,
   type Timestamp,
@@ -150,11 +151,12 @@ export function subscribeAcceptedAttempts(
         error: 'Firestore belum dikonfigurasi.',
       });
     }
-    return () => {};
+    return () => { };
   }
 
   const attemptsQuery = query(
     collection(db, 'quiz_attempts'),
+    where('institutionId', '==', institutionId || DEFAULT_INSTITUTION_ID),
     limit(300),
   );
 

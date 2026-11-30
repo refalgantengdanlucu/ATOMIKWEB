@@ -186,8 +186,10 @@ export async function loginAsTeacherWithPassword(password: string): Promise<stri
 
       try {
         await setDoc(doc(db, 'profiles', teacherUid), {
+          uid: teacherUid,
           name: 'Guru ATOMIKA',
           role: 'teacher',
+          institutionId: 'atomika-sma',
           updatedAt: new Date().toISOString(),
         }, { merge: true });
       } catch (err) {
